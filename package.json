@@ -1,0 +1,59 @@
+{
+  "name": "makerops",
+  "productName": "MakerOps",
+  "version": "1.0.0",
+  "description": "Aplicativo desktop local com SQLite para gestão de estoque, filamentos, cálculo de kW/h, precificação e Laboratório 3D da Tentak.",
+  "author": "Eduardo Soutello",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "desktop": "vite build && electron .",
+    "desktop:dev": "electron .",
+    "pack": "vite build && electron-builder --dir",
+    "dist": "vite build && electron-builder --win portable",
+    "test:db": "node --test tests/database.test.mjs"
+  },
+  "dependencies": {
+    "imagetracerjs": "^1.2.6",
+    "jszip": "^3.10.2",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sql.js": "^1.13.0",
+    "three": "^0.186.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^42.2.0",
+    "electron-builder": "^26.0.12",
+    "vite": "^5.4.2"
+  },
+  "build": {
+    "appId": "com.tentak.makerops",
+    "productName": "MakerOps",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "node_modules/sql.js/dist/sql-wasm.wasm",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "MakerOps-${version}-Portable.exe"
+    }
+  }
+}
+

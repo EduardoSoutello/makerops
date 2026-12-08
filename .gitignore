@@ -1,0 +1,11 @@
+node_modules/
+dist/
+release/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+.env
+.env.local
+.DS_Store
+Thumbs.db

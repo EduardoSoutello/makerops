@@ -1,0 +1,107 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const { TentakDatabase } = require('../electron/database.cjs')
+
+test('SQLite persistência: kW/h, filamentos em gramas, estoque geral e baixa de impressão 3D', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tentak-3d-db-'))
+  const dbFile = path.join(tmpDir, 'test.sqlite')
+
+  try {
+    const db = new TentakDatabase(dbFile)
+    await db.init()
+
+    // 1. Cálculo e salvamento do kW/h pela conta de luz
+    const savedEnergy = db.saveEnergySettings({
+      provider_name: 'Copel',
+      calculation_mode: 'bill',
+      total_bill_brl: 324.5,
+      total_kwh_consumed: 310,
+      extra_taxes_brl: 16.5,
+      default_printer_watts: 380,
+      reference_label: '12/2026'
+    })
+    assert.equal(savedEnergy.calculated_kwh_price, Number(((324.5 + 16.5) / 310).toFixed(4)))
+    assert.equal(savedEnergy.default_printer_watts, 380)
+    assert.equal(db.listEnergyHistory().length, 1)
+
+    // 2. Cadastro de filamento e controle de saldo em gramas
+    const pla = db.createFilament({
+      name: 'PLA Preto Matte',
+      brand: '3D Lab',
+      material: 'PLA',
+      color_name: 'Preto',
+      color_hex: '#111827',
+      price_per_kg: 95.0,
+      initial_weight_g: 1000,
+      remaining_weight_g: 1000,
+      min_alert_g: 200
+    })
+    assert.equal(pla.remaining_weight_g, 1000)
+
+    // 3. Criar impressão vinculada ao filamento com baixa automática (2 peças x 125g = 250g)
+    const job = db.createPrintJob({
+      title: 'Suporte Controle DualSense',
+      client_name: 'Eduardo',
+      status: 'imprimindo',
+      quantity: 2,
+      print_hours: 3,
+      print_minutes: 30,
+      power_watts: 380,
+      kwh_rate: savedEnergy.calculated_kwh_price,
+      filament_cost: 23.75,
+      energy_cost: 1.46,
+      total_cost: 25.21,
+      profit_margin: 100,
+      sale_price: 50.42,
+      net_profit: 25.21,
+      deduct_filaments: true,
+      filaments: [
+        {
+          filament_id: pla.id,
+          filament_name: pla.name,
+          price_per_kg: pla.price_per_kg,
+          weight_grams: 125
+        }
+      ]
+    })
+    assert.equal(job.filament_deducted, 1)
+
+    const [plaAfterPrint] = db.listFilaments()
+    assert.equal(plaAfterPrint.remaining_weight_g, 750)
+
+    // 4. Estornar baixa da impressão e confirmar retorno para 1000g
+    db.restorePrintJobFilaments(job.id)
+    const [plaAfterRestore] = db.listFilaments()
+    assert.equal(plaAfterRestore.remaining_weight_g, 1000)
+
+    // 5. Estoque geral (outros insumos)
+    const item = db.createInventoryItem({
+      name: 'Argola de Chaveiro 25mm',
+      category: 'Ferragem / Chaveiros',
+      unit: 'un',
+      quantity: 50,
+      min_quantity: 10,
+      unit_cost: 0.45
+    })
+    const updatedItem = db.adjustInventoryQuantity(item.id, -8, 'saida', 'Pedido chaveiros')
+    assert.equal(updatedItem.quantity, 42)
+
+    // 6. Reabrir o mesmo arquivo SQLite do disco para provar persistência real
+    const dbReloaded = new TentakDatabase(dbFile)
+    await dbReloaded.init()
+    const summary = dbReloaded.getDashboardSummary()
+    assert.equal(summary.energy.calculated_kwh_price, savedEnergy.calculated_kwh_price)
+    assert.equal(summary.stats.filamentCount, 1)
+    assert.equal(summary.stats.totalFilamentGrams, 1000)
+    assert.equal(summary.stats.inventoryItemCount, 1)
+    assert.equal(summary.stats.totalJobs, 1)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
