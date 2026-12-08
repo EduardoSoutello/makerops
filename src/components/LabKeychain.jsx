@@ -506,6 +506,27 @@ export default function LabKeychain({ initialSvg, initialName, onCalculateCost }
     }
   }
 
+  // Abrir direto no Bambu Studio (1 clique)
+  const handleOpenInBambuStudio = async () => {
+    const { baseMesh, reliefMesh } = partsRef.current
+    if (!reliefMesh || !baseMesh) return
+
+    setIsExporting(true)
+    try {
+      const parts = [
+        { name: 'Base_Chaveiro', mesh: baseMesh },
+        { name: 'Relevo_Arte', mesh: reliefMesh },
+      ]
+      const bytes = await generate3MFBytes(parts)
+      const res = await dbClient.bambuOpenInStudio(`${keychainName || 'chaveiro-tentak'}.3mf`, bytes)
+      if (!res?.ok) alert(res?.error || 'Não foi possível abrir o Bambu Studio.')
+    } catch (e) {
+      console.error('Erro ao abrir chaveiro no Bambu Studio:', e)
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
   // Exportar STL contendo estritamente os objetos 3D imprimíveis (sem a argola metálica da simulação)
   const handleExportSTL = () => {
     const { baseMesh, reliefMesh } = partsRef.current
