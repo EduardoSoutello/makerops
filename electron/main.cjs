@@ -19,8 +19,25 @@ function resolveWasmPath() {
   return path.join(__dirname, '..', 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm')
 }
 
+function resolveDatabasePath() {
+  const baseDir = app.isPackaged
+    ? path.join(path.dirname(process.execPath), 'data')
+    : path.join(__dirname, '..', 'data')
+  try {
+    if (!fs.existsSync(baseDir)) {
+      fs.mkdirSync(baseDir, { recursive: true })
+    }
+    const probe = path.join(baseDir, '.write-test')
+    fs.writeFileSync(probe, 'ok')
+    fs.unlinkSync(probe)
+    return path.join(baseDir, 'makerops.sqlite')
+  } catch {
+    return path.join(app.getPath('userData'), 'makerops.sqlite')
+  }
+}
+
 async function initDatabase() {
-  const dbPath = path.join(app.getPath('userData'), 'makerops.sqlite')
+  const dbPath = resolveDatabasePath()
   db = new TentakDatabase(dbPath, resolveWasmPath())
   await db.init()
 }

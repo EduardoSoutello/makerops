@@ -12,7 +12,7 @@
     "desktop": "vite build && electron .",
     "desktop:dev": "electron .",
     "pack": "vite build && electron-builder --dir",
-    "dist": "vite build && electron-builder --win portable",
+    "dist": "vite build && electron-builder --win nsis",
     "test:db": "node --test tests/database.test.mjs"
   },
   "dependencies": {
@@ -48,12 +48,23 @@
     "win": {
       "target": [
         {
-          "target": "portable",
-          "arch": ["x64"]
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
         }
-      ],
-      "artifactName": "MakerOps-${version}-Portable.exe"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MakerOps",
+      "include": "build/installer.nsh",
+      "artifactName": "MakerOps-Setup-${version}.exe"
     }
   }
 }
-

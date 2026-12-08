@@ -56,10 +56,6 @@ export default function DashboardPage({ onNavigate, refreshSignal }) {
           </p>
         </div>
         <div className="tm-header-actions">
-          <button className="tm-btn tm-btn-secondary" onClick={() => dbClient.openDbFolder()}>
-            <FolderOpen size={16} />
-            Pasta do Banco
-          </button>
           <button className="tm-btn tm-btn-primary" onClick={handleBackup}>
             <Download size={16} />
             Backup SQLite
@@ -242,11 +238,7 @@ export default function DashboardPage({ onNavigate, refreshSignal }) {
         </div>
       </div>
 
-      <div className="tm-db-footer">
-        <Database size={14} />
-        <span>Banco SQLite local:</span>
-        <code>{dbPath}</code>
-      </div>
+
     </div>
   )
 }
