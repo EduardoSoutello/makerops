@@ -163,7 +163,7 @@ export default function App() {
         {activeTab === 'svg3mf' && (
           <div className="tm-lab-host">
             <LabSvg3MF
-              initialSvg={sharedSvg}
+              inputSvg={sharedSvg}
               initialName={sharedName}
               onCalculateCost={handleCalculateCost}
             />

@@ -486,7 +486,7 @@ export default function Calculadora3DPage({ initialData, isEmbeddedInLab = false
             </button>
 
             <a href="/" className="calc-nav-logo" onClick={(e) => { e.preventDefault(); handleGoHome() }}>
-              <img src="/assets/LogoTentak.png" alt="Tentak Logo" height="34" />
+              <img src="./assets/LogoTentak.png" alt="Tentak Logo" height="34" />
             </a>
 
             <div className="calc-nav-actions">
@@ -510,7 +510,7 @@ export default function Calculadora3DPage({ initialData, isEmbeddedInLab = false
       {isEmbed && (
         <div className="calc-embed-header">
           <div className="calc-embed-brand">
-            <img src="/assets/LogoTentak.png" alt="Tentak" height="26" />
+            <img src="./assets/LogoTentak.png" alt="Tentak" height="26" />
             <span className="calc-embed-badge">Calculadora 3D</span>
           </div>
           <a

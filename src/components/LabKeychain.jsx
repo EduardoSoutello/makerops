@@ -8,7 +8,7 @@ import { export3MF, exportSTL } from '../utils/export3mf'
 
 // Presets de amostra para chaveiro
 const KEYCHAIN_PRESETS = [
-  { id: 'tentak', label: 'Tentak Glow', src: '/assets/LogoTentak.png' },
+  { id: 'tentak', label: 'Tentak Glow', src: './assets/LogoTentak.png' },
 ]
 
 function getPathColorHex(path) {

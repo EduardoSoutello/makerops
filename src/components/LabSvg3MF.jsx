@@ -5,10 +5,8 @@ import { SVGLoader } from 'three/addons/loaders/SVGLoader.js'
 import { export3MF, exportSTL } from '../utils/export3mf'
 import { loadImage, imageToSvgString } from '../utils/vectorizer'
 
-// SVG padrão do Tentak caso o usuário não tenha importado
-const DEFAULT_SVG = `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-  <path d="M50 15 C30 15 20 30 20 50 C20 65 30 75 40 75 C45 75 48 70 50 65 C52 70 55 75 60 75 C70 75 80 65 80 50 C80 30 70 15 50 15 Z M35 45 C38 45 40 48 40 52 C40 56 38 59 35 59 C32 59 30 56 30 52 C30 48 32 45 35 45 Z M65 45 C68 45 70 48 70 52 C70 56 68 59 65 59 C62 59 60 56 60 52 C60 48 62 45 65 45 Z" fill="#00f0ff"/>
-</svg>`
+// Logo oficial da Tentak usada como modelo padrão no Extrusor 3D
+const DEFAULT_LOGO_SRC = './assets/LogoTentak.png'
 
 function getPathColorHex(path) {
   if (path.color && path.color.isColor) {
@@ -24,7 +22,7 @@ function getPathColorHex(path) {
 }
 
 export default function LabSvg3MF({ inputSvg, initialName, onCalculateCost }) {
-  const [svgCode, setSvgCode] = useState(inputSvg || DEFAULT_SVG)
+  const [svgCode, setSvgCode] = useState(inputSvg || '')
   const [targetWidthMm, setTargetWidthMm] = useState(70)
   const [reliefHeightMm, setReliefHeightMm] = useState(2.0)
   const [hasBasePlate, setHasBasePlate] = useState(true)
@@ -51,11 +49,27 @@ export default function LabSvg3MF({ inputSvg, initialName, onCalculateCost }) {
   const partsRef = useRef({ baseMesh: null, reliefMesh: null })
   const fileInputRef = useRef(null)
 
-  // Se o inputSvg recebido via prop mudar, atualiza
+  // Se o inputSvg recebido via prop mudar, atualiza; senão vetoriza a logo oficial da Tentak
   useEffect(() => {
     if (inputSvg) {
       setSvgCode(inputSvg)
+      return
     }
+    let active = true
+    loadImage(DEFAULT_LOGO_SRC)
+      .then((img) => {
+        if (!active) return
+        const svg = imageToSvgString(img, {
+          threshold: 165,
+          mode: 'silhouette',
+          curveSmooth: 1.5,
+          noiseReduction: 1,
+          backgroundRemoval: 'white',
+        })
+        if (active) setSvgCode(svg)
+      })
+      .catch((err) => console.error('Erro ao carregar LogoTentak padrão:', err))
+    return () => { active = false }
   }, [inputSvg])
 
   useEffect(() => {

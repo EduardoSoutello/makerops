@@ -4,8 +4,8 @@ import { downloadFile } from '../utils/downloadFile'
 
 // Presets rápidos para teste imediato
 const SAMPLE_PRESETS = [
-  { id: 'tentak', label: 'Logo Tentak', src: '/assets/LogoTentak.png' },
-  { id: 'impressao', label: 'Ícone 3D', src: '/assets/impressao3d_banner.png' },
+  { id: 'tentak', label: 'Logo Tentak', src: './assets/LogoTentak.png' },
+  { id: 'impressao', label: 'Ícone 3D', src: './assets/impressao3d_banner.png' },
 ]
 
 export default function LabVectorizer({ onSendTo3mf, onSendToKeychain, initialSvg }) {
