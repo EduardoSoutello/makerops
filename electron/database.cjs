@@ -33,6 +33,7 @@ class TentakDatabase {
 
     this.db.run('PRAGMA foreign_keys = ON;')
     this._createSchema()
+    this._ensureInventoryMovementColumns()
     this._seedDefaults()
     this.persist()
     return this
@@ -153,6 +154,9 @@ class TentakDatabase {
         qty_delta REAL NOT NULL,
         qty_before REAL NOT NULL,
         qty_after REAL NOT NULL,
+        unit_cost REAL DEFAULT NULL,
+        total_cost REAL DEFAULT NULL,
+        supplier TEXT DEFAULT '',
         notes TEXT DEFAULT '',
         created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         FOREIGN KEY (item_id) REFERENCES inventory_items(id) ON DELETE CASCADE
@@ -443,6 +447,19 @@ class TentakDatabase {
   }
 
   // ==================== ESTOQUE GERAL (OUTROS INSUMOS) ====================
+  _ensureInventoryMovementColumns() {
+    const cols = this._all('PRAGMA table_info(inventory_movements)').map((c) => c.name)
+    if (!cols.includes('unit_cost')) {
+      this._run('ALTER TABLE inventory_movements ADD COLUMN unit_cost REAL DEFAULT NULL')
+    }
+    if (!cols.includes('total_cost')) {
+      this._run('ALTER TABLE inventory_movements ADD COLUMN total_cost REAL DEFAULT NULL')
+    }
+    if (!cols.includes('supplier')) {
+      this._run("ALTER TABLE inventory_movements ADD COLUMN supplier TEXT DEFAULT ''")
+    }
+  }
+
   listInventoryItems() {
     return this._all('SELECT * FROM inventory_items ORDER BY category ASC, name ASC')
   }
@@ -467,10 +484,12 @@ class TentakDatabase {
     )
 
     if (qty > 0) {
+      const initUnitCost = Math.max(0, Number(data.unit_cost) || 0)
+      const initTotalCost = Number((qty * initUnitCost).toFixed(2))
       this._run(
-        `INSERT INTO inventory_movements (item_id, movement_type, qty_delta, qty_before, qty_after, notes)
-         VALUES (?, 'entrada', ?, 0, ?, 'Saldo inicial')`,
-        [id, qty, qty]
+        `INSERT INTO inventory_movements (item_id, movement_type, qty_delta, qty_before, qty_after, unit_cost, total_cost, supplier, notes)
+         VALUES (?, 'compra', ?, 0, ?, ?, ?, ?, 'Saldo inicial')`,
+        [id, qty, qty, initUnitCost, initTotalCost, String(data.supplier || '').trim()]
       )
     }
 
@@ -538,6 +557,76 @@ class TentakDatabase {
 
     this.persist()
     return this._get('SELECT * FROM inventory_items WHERE id = ?', [Number(id)])
+  }
+
+  restockInventoryItem(id, data = {}) {
+    const current = this._get('SELECT * FROM inventory_items WHERE id = ?', [Number(id)])
+    if (!current) throw new Error('Item não encontrado')
+
+    const addQty = Math.max(0, Number(data.quantity) || 0)
+    if (addQty <= 0) throw new Error('Informe uma quantidade maior que zero para reposição')
+
+    let entryUnitCost = Number(data.unit_cost)
+    let entryTotalCost = Number(data.total_cost)
+
+    if (data.price_mode === 'total' && Number.isFinite(entryTotalCost) && entryTotalCost >= 0) {
+      entryTotalCost = Number(entryTotalCost.toFixed(2))
+      entryUnitCost = Number((entryTotalCost / addQty).toFixed(4))
+    } else if (Number.isFinite(entryUnitCost) && entryUnitCost >= 0) {
+      entryUnitCost = Number(entryUnitCost.toFixed(4))
+      entryTotalCost = Number((addQty * entryUnitCost).toFixed(2))
+    } else if (Number.isFinite(entryTotalCost) && entryTotalCost >= 0) {
+      entryTotalCost = Number(entryTotalCost.toFixed(2))
+      entryUnitCost = Number((entryTotalCost / addQty).toFixed(4))
+    } else {
+      entryUnitCost = Math.max(0, Number(current.unit_cost) || 0)
+      entryTotalCost = Number((addQty * entryUnitCost).toFixed(2))
+    }
+
+    const oldQty = Math.max(0, Number(current.quantity) || 0)
+    const oldUnitCost = Math.max(0, Number(current.unit_cost) || 0)
+    const newQty = Number((oldQty + addQty).toFixed(4))
+    const newWeightedUnitCost =
+      newQty > 0
+        ? Number((((oldQty * oldUnitCost) + entryTotalCost) / newQty).toFixed(4))
+        : entryUnitCost
+
+    const nextSupplier =
+      data.supplier && String(data.supplier).trim()
+        ? String(data.supplier).trim()
+        : String(current.supplier || '')
+
+    this._run(
+      `UPDATE inventory_items
+       SET quantity = ?, unit_cost = ?, supplier = ?, updated_at = datetime('now', 'localtime')
+       WHERE id = ?`,
+      [newQty, newWeightedUnitCost, nextSupplier, Number(id)]
+    )
+
+    this._run(
+      `INSERT INTO inventory_movements (item_id, movement_type, qty_delta, qty_before, qty_after, unit_cost, total_cost, supplier, notes)
+       VALUES (?, 'compra', ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        Number(id),
+        addQty,
+        oldQty,
+        newQty,
+        entryUnitCost,
+        entryTotalCost,
+        String(data.supplier || '').trim(),
+        String(data.notes || 'Reposição de estoque').trim()
+      ]
+    )
+
+    this.persist()
+    return this._get('SELECT * FROM inventory_items WHERE id = ?', [Number(id)])
+  }
+
+  listInventoryMovements(itemId) {
+    return this._all(
+      'SELECT * FROM inventory_movements WHERE item_id = ? ORDER BY id DESC LIMIT 100',
+      [Number(itemId)]
+    )
   }
 
   deleteInventoryItem(id) {

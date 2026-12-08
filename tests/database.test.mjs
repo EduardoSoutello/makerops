@@ -105,3 +105,42 @@ test('SQLite persistência: kW/h, filamentos em gramas, estoque geral e baixa de
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('Estoque geral: reposição com preço diferente calcula custo médio ponderado e salva histórico de lotes', async () => {
+  const tmpFile = path.join(os.tmpdir(), `makerops-test-restock-${Date.now()}.sqlite`)
+  const wasmFile = path.resolve('node_modules/sql.js/dist/sql-wasm.wasm')
+  const db = new TentakDatabase(tmpFile, wasmFile)
+  await db.init()
+
+  const item = db.createInventoryItem({
+    name: 'Argola de Chaveiro 25mm',
+    category: 'Ferragem / Chaveiros',
+    unit: 'un',
+    quantity: 50,
+    min_quantity: 10,
+    unit_cost: 0.4,
+    supplier: 'Fornecedor A'
+  })
+
+  const restocked = db.restockInventoryItem(item.id, {
+    quantity: 100,
+    price_mode: 'total',
+    total_cost: 30,
+    supplier: 'Fornecedor B',
+    notes: 'Lote promocional'
+  })
+
+  assert.equal(restocked.quantity, 150)
+  // (50 * 0.40 + 30.00) / 150 = 50 / 150 = 0.3333
+  assert.equal(restocked.unit_cost, 0.3333)
+
+  const movements = db.listInventoryMovements(item.id)
+  assert.equal(movements.length, 2)
+  assert.equal(movements[0].unit_cost, 0.3)
+  assert.equal(movements[0].total_cost, 30)
+  assert.equal(movements[0].supplier, 'Fornecedor B')
+  assert.equal(movements[1].unit_cost, 0.4)
+  assert.equal(movements[1].total_cost, 20)
+
+  fs.rmSync(tmpFile, { force: true })
+})

@@ -67,6 +67,10 @@ export const dbClient = {
     isElectron ? window.tentakDB.updateInventory(id, data) : Promise.resolve(data),
   adjustInventory: (id, delta, type, notes) =>
     isElectron ? window.tentakDB.adjustInventory(id, delta, type, notes) : Promise.resolve(null),
+  restockInventory: (id, data) =>
+    isElectron ? window.tentakDB.restockInventory(id, data) : Promise.resolve(null),
+  listInventoryMovements: (itemId) =>
+    isElectron ? window.tentakDB.listInventoryMovements(itemId) : Promise.resolve([]),
   deleteInventory: (id) =>
     isElectron ? window.tentakDB.deleteInventory(id) : Promise.resolve({ deleted: true }),
 
