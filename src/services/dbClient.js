@@ -1,5 +1,4 @@
-// Cliente unificado para comunicação com o banco SQLite no Electron (window.tentakDB)
-// com fallback em memória caso rode isoladamente via Vite no navegador.
+// Cliente unificado para comunicação com o banco SQLite e integrações Bambu no Electron (window.tentakDB)
 
 const isElectron = typeof window !== 'undefined' && Boolean(window.tentakDB)
 
@@ -8,7 +7,7 @@ export const dbClient = {
   async getDashboard() {
     if (isElectron) return window.tentakDB.getDashboard()
     return {
-      dbPath: 'Modo navegador (rode pelo aplicativo executável para persistência SQLite)',
+      dbPath: '',
       energy: {
         provider_name: 'Concessionária Local',
         calculation_mode: 'bill',
@@ -81,7 +80,46 @@ export const dbClient = {
   restorePrintJobFilaments: (id) =>
     isElectron ? window.tentakDB.restorePrintJobFilaments(id) : Promise.resolve(null),
   deletePrintJob: (id) =>
-    isElectron ? window.tentakDB.deletePrintJob(id) : Promise.resolve({ deleted: true })
+    isElectron ? window.tentakDB.deletePrintJob(id) : Promise.resolve({ deleted: true }),
+
+  // Bambu Studio & Impressora LAN
+  bambuGetSettings: () =>
+    isElectron ? window.tentakDB.bambuGetSettings() : Promise.resolve(null),
+  bambuSaveSettings: (payload) =>
+    isElectron ? window.tentakDB.bambuSaveSettings(payload) : Promise.resolve(payload),
+  bambuSelectStudioExe: () =>
+    isElectron ? window.tentakDB.bambuSelectStudioExe() : Promise.resolve({ canceled: true }),
+  bambuSelectWatchFolder: () =>
+    isElectron ? window.tentakDB.bambuSelectWatchFolder() : Promise.resolve({ canceled: true }),
+  bambuOpenInStudio: (fileName, bytes) =>
+    isElectron
+      ? window.tentakDB.bambuOpenInStudio(fileName, bytes)
+      : Promise.resolve({ ok: false, error: 'Disponível apenas no aplicativo desktop.' }),
+  bambuOpenExistingInStudio: (filePath) =>
+    isElectron
+      ? window.tentakDB.bambuOpenExistingInStudio(filePath)
+      : Promise.resolve({ ok: false, error: 'Disponível apenas no aplicativo desktop.' }),
+  bambuListWatchFiles: () =>
+    isElectron ? window.tentakDB.bambuListWatchFiles() : Promise.resolve([]),
+  bambuReadLocalFile: (fullPath) =>
+    isElectron ? window.tentakDB.bambuReadLocalFile(fullPath) : Promise.resolve({ ok: false }),
+  bambuConnectPrinter: (cfg) =>
+    isElectron ? window.tentakDB.bambuConnectPrinter(cfg) : Promise.resolve(null),
+  bambuDisconnectPrinter: () =>
+    isElectron ? window.tentakDB.bambuDisconnectPrinter() : Promise.resolve(null),
+  bambuGetPrinterStatus: () =>
+    isElectron ? window.tentakDB.bambuGetPrinterStatus() : Promise.resolve(null),
+  bambuListAmsLinks: () =>
+    isElectron ? window.tentakDB.bambuListAmsLinks() : Promise.resolve([]),
+  bambuSetAmsLink: (slotKey, filamentId) =>
+    isElectron ? window.tentakDB.bambuSetAmsLink(slotKey, filamentId) : Promise.resolve([]),
+
+  onBambuFileDetected: (cb) =>
+    isElectron ? window.tentakDB.onBambuFileDetected(cb) : () => {},
+  onBambuPrinterStatus: (cb) =>
+    isElectron ? window.tentakDB.onBambuPrinterStatus(cb) : () => {},
+  onBambuPrintFinished: (cb) =>
+    isElectron ? window.tentakDB.onBambuPrintFinished(cb) : () => {}
 }
 
 export function formatBRL(val) {

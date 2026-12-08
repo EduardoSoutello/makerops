@@ -31,5 +31,37 @@ contextBridge.exposeInMainWorld('tentakDB', {
   updatePrintJobStatus: (id, status) => ipcRenderer.invoke('db:updatePrintJobStatus', id, status),
   deductPrintJobFilaments: (id) => ipcRenderer.invoke('db:deductPrintJobFilaments', id),
   restorePrintJobFilaments: (id) => ipcRenderer.invoke('db:restorePrintJobFilaments', id),
-  deletePrintJob: (id) => ipcRenderer.invoke('db:deletePrintJob', id)
+  deletePrintJob: (id) => ipcRenderer.invoke('db:deletePrintJob', id),
+
+  // Bambu Studio & LAN MQTT
+  bambuGetSettings: () => ipcRenderer.invoke('bambu:getSettings'),
+  bambuSaveSettings: (payload) => ipcRenderer.invoke('bambu:saveSettings', payload),
+  bambuSelectStudioExe: () => ipcRenderer.invoke('bambu:selectStudioExe'),
+  bambuSelectWatchFolder: () => ipcRenderer.invoke('bambu:selectWatchFolder'),
+  bambuOpenInStudio: (fileName, bytes) => ipcRenderer.invoke('bambu:openInStudio', fileName, bytes),
+  bambuOpenExistingInStudio: (filePath) =>
+    ipcRenderer.invoke('bambu:openExistingInStudio', filePath),
+  bambuListWatchFiles: () => ipcRenderer.invoke('bambu:listWatchFiles'),
+  bambuReadLocalFile: (fullPath) => ipcRenderer.invoke('bambu:readLocalFile', fullPath),
+  bambuConnectPrinter: (cfg) => ipcRenderer.invoke('bambu:connectPrinter', cfg),
+  bambuDisconnectPrinter: () => ipcRenderer.invoke('bambu:disconnectPrinter'),
+  bambuGetPrinterStatus: () => ipcRenderer.invoke('bambu:getPrinterStatus'),
+  bambuListAmsLinks: () => ipcRenderer.invoke('bambu:listAmsLinks'),
+  bambuSetAmsLink: (slotKey, filamentId) => ipcRenderer.invoke('bambu:setAmsLink', slotKey, filamentId),
+
+  onBambuFileDetected: (cb) => {
+    const listener = (_e, data) => cb(data)
+    ipcRenderer.on('bambu:fileDetected', listener)
+    return () => ipcRenderer.removeListener('bambu:fileDetected', listener)
+  },
+  onBambuPrinterStatus: (cb) => {
+    const listener = (_e, data) => cb(data)
+    ipcRenderer.on('bambu:printerStatus', listener)
+    return () => ipcRenderer.removeListener('bambu:printerStatus', listener)
+  },
+  onBambuPrintFinished: (cb) => {
+    const listener = (_e, data) => cb(data)
+    ipcRenderer.on('bambu:printFinished', listener)
+    return () => ipcRenderer.removeListener('bambu:printFinished', listener)
+  }
 })

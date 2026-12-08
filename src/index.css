@@ -1021,3 +1021,33 @@ body,
   color: #e2e8f0;
   cursor: pointer;
 }
+
+.tm-toast-danger {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+.tm-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  margin-left: auto;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+}
+
+.tm-global-banner {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  background: linear-gradient(90deg, rgba(124, 58, 237, 0.95), rgba(168, 85, 247, 0.92));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+}

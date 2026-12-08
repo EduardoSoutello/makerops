@@ -86,7 +86,7 @@ ${triXml}        </triangles>
  * @param {Array<{ name: string, mesh: THREE.Mesh }>} parts Lista de partes do modelo
  * @param {string} fileName Nome do arquivo para download (sem extensão)
  */
-export async function export3MF(parts, fileName = 'tentak-model') {
+export async function generate3MFBytes(parts) {
   const zip = new JSZip()
 
   // 1. [Content_Types].xml
@@ -130,8 +130,12 @@ ${buildItemsXml}  </build>
 
   zip.folder('3D').file('3dmodel.model', modelXml)
 
-  // Gera Blob e dispara download seguro
-  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml' })
+  return await zip.generateAsync({ type: 'uint8array' })
+}
+
+export async function export3MF(parts, fileName = 'tentak-model') {
+  const bytes = await generate3MFBytes(parts)
+  const blob = new Blob([bytes], { type: 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml' })
   downloadFile(blob, `${fileName || 'modelo-tentak'}.3mf`, 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml')
 }
 

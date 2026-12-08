@@ -194,6 +194,27 @@ class TentakDatabase {
         FOREIGN KEY (print_job_id) REFERENCES print_jobs(id) ON DELETE CASCADE,
         FOREIGN KEY (filament_id) REFERENCES filaments(id) ON DELETE SET NULL
       );
+
+      CREATE TABLE IF NOT EXISTS bambu_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        studio_exe_path TEXT DEFAULT 'C:\Program Files\Bambu Studio\bambu-studio.exe',
+        watch_folder TEXT DEFAULT '',
+        watch_enabled INTEGER NOT NULL DEFAULT 0,
+        printer_name TEXT DEFAULT 'Bambu Lab',
+        printer_ip TEXT DEFAULT '',
+        printer_serial TEXT DEFAULT '',
+        printer_access_code TEXT DEFAULT '',
+        auto_connect INTEGER NOT NULL DEFAULT 0,
+        auto_deduct_on_finish INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );
+
+      CREATE TABLE IF NOT EXISTS ams_slot_links (
+        slot_key TEXT PRIMARY KEY,
+        filament_id INTEGER,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (filament_id) REFERENCES filaments(id) ON DELETE SET NULL
+      );
     `)
   }
 
@@ -204,6 +225,13 @@ class TentakDatabase {
         `INSERT INTO energy_settings (id, provider_name, calculation_mode, total_bill_brl, total_kwh_consumed, extra_taxes_brl, calculated_kwh_price, default_printer_watts, notes)
          VALUES (1, ?, 'bill', 285.00, 300, 0, 0.95, 350, 'Valor inicial padrão — atualize com sua conta de luz')`,
         ['Concessionária Local']
+      )
+    }
+    const bambu = this._get('SELECT id FROM bambu_settings WHERE id = 1')
+    if (!bambu) {
+      this._run(
+        `INSERT INTO bambu_settings (id, studio_exe_path, watch_folder, watch_enabled, printer_name)
+         VALUES (1, 'C:\\Program Files\\Bambu Studio\\bambu-studio.exe', '', 0, 'Bambu Lab')`
       )
     }
   }
@@ -674,6 +702,58 @@ class TentakDatabase {
     this._run('DELETE FROM print_jobs WHERE id = ?', [Number(id)])
     this.persist()
     return { deleted: true }
+  }
+
+  // ==================== BAMBU STUDIO & IMPRESSORA LAN ====================
+  getBambuSettings() {
+    return this._get('SELECT * FROM bambu_settings WHERE id = 1')
+  }
+
+  saveBambuSettings(payload) {
+    const current = this.getBambuSettings() || {}
+    this._run(
+      `UPDATE bambu_settings
+       SET studio_exe_path = ?, watch_folder = ?, watch_enabled = ?,
+           printer_name = ?, printer_ip = ?, printer_serial = ?, printer_access_code = ?,
+           auto_connect = ?, auto_deduct_on_finish = ?, updated_at = datetime('now', 'localtime')
+       WHERE id = 1`,
+      [
+        String(payload.studio_exe_path ?? current.studio_exe_path ?? '').trim(),
+        String(payload.watch_folder ?? current.watch_folder ?? '').trim(),
+        payload.watch_enabled ? 1 : 0,
+        String(payload.printer_name ?? current.printer_name ?? 'Bambu Lab').trim(),
+        String(payload.printer_ip ?? current.printer_ip ?? '').trim(),
+        String(payload.printer_serial ?? current.printer_serial ?? '').trim(),
+        String(payload.printer_access_code ?? current.printer_access_code ?? '').trim(),
+        payload.auto_connect ? 1 : 0,
+        payload.auto_deduct_on_finish !== undefined ? (payload.auto_deduct_on_finish ? 1 : 0) : 1
+      ]
+    )
+    this.persist()
+    return this.getBambuSettings()
+  }
+
+  listAmsSlotLinks() {
+    return this._all(
+      `SELECT a.slot_key, a.filament_id, f.name AS filament_name, f.material, f.remaining_weight_g, f.color_hex
+       FROM ams_slot_links a
+       LEFT JOIN filaments f ON f.id = a.filament_id`
+    )
+  }
+
+  setAmsSlotLink(slotKey, filamentId) {
+    if (!filamentId) {
+      this._run('DELETE FROM ams_slot_links WHERE slot_key = ?', [String(slotKey)])
+    } else {
+      this._run(
+        `INSERT INTO ams_slot_links (slot_key, filament_id, updated_at)
+         VALUES (?, ?, datetime('now', 'localtime'))
+         ON CONFLICT(slot_key) DO UPDATE SET filament_id = excluded.filament_id, updated_at = excluded.updated_at`,
+        [String(slotKey), Number(filamentId)]
+      )
+    }
+    this.persist()
+    return this.listAmsSlotLinks()
   }
 
   // ==================== DASHBOARD ====================

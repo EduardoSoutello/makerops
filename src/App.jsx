@@ -8,13 +8,15 @@ import {
   Calculator,
   Wand2,
   Box,
-  KeyRound
+  KeyRound,
+  Cpu
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import EnergyPage from './pages/EnergyPage'
 import FilamentsPage from './pages/FilamentsPage'
 import InventoryPage from './pages/InventoryPage'
 import PrintJobsPage from './pages/PrintJobsPage'
+import BambuPage from './pages/BambuPage'
 import Calculadora3DPage from './pages/Calculadora3DPage'
 import LabVectorizer from './components/LabVectorizer'
 import LabSvg3MF from './components/LabSvg3MF'
@@ -29,7 +31,8 @@ const NAV_GROUPS = [
       { id: 'energy', label: 'Energia (kW/h)', icon: Zap },
       { id: 'filaments', label: 'Filamentos (g)', icon: Disc3 },
       { id: 'inventory', label: 'Estoque Geral', icon: Package },
-      { id: 'jobs', label: 'Impressões 3D', icon: Printer }
+      { id: 'jobs', label: 'Impressões 3D', icon: Printer },
+      { id: 'bambu', label: 'Bambu Studio & Lab', icon: Cpu }
     ]
   },
   {
@@ -43,6 +46,14 @@ const NAV_GROUPS = [
   }
 ]
 
+function base64ToFile(base64, fileName) {
+  const binary = atob(base64)
+  const len = binary.length
+  const bytes = new Uint8Array(len)
+  for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i)
+  return new File([bytes], fileName, { type: 'application/octet-stream' })
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard')
   const [refreshSignal, setRefreshSignal] = useState(0)
@@ -51,20 +62,63 @@ export default function App() {
   const [sharedSvg, setSharedSvg] = useState('')
   const [sharedName, setSharedName] = useState('')
   const [calcInitialData, setCalcInitialData] = useState(null)
+  const [externalCalcFile, setExternalCalcFile] = useState(null)
+  const [printerStatus, setPrinterStatus] = useState(null)
+  const [detectedFiles, setDetectedFiles] = useState([])
+  const [globalBanner, setGlobalBanner] = useState(null)
 
   const reloadSharedDb = async () => {
-    const [energy, fils] = await Promise.all([
+    const [energy, fils, pStatus] = await Promise.all([
       dbClient.getEnergy(),
-      dbClient.listFilaments(false)
+      dbClient.listFilaments(false),
+      dbClient.bambuGetPrinterStatus()
     ])
     setEnergySettings(energy)
     setFilaments(fils || [])
+    if (pStatus) setPrinterStatus(pStatus)
     setRefreshSignal((s) => s + 1)
   }
 
   useEffect(() => {
     reloadSharedDb()
+
+    const unsubFile = dbClient.onBambuFileDetected((info) => {
+      setDetectedFiles((prev) => [info, ...prev.slice(0, 14)])
+      setGlobalBanner({
+        type: 'file',
+        text: `Novo projeto detectado na pasta monitorada: ${info.fileName}`,
+        fileInfo: info
+      })
+    })
+
+    const unsubStatus = dbClient.onBambuPrinterStatus((status) => {
+      setPrinterStatus(status)
+    })
+
+    const unsubFinished = dbClient.onBambuPrintFinished(({ status, autoDeductedJob }) => {
+      reloadSharedDb()
+      setGlobalBanner({
+        type: 'finish',
+        text: autoDeductedJob
+          ? `Impressão concluída na Bambu Lab! Baixa automática aplicada em "${autoDeductedJob.title}".`
+          : `Impressão "${status?.jobName || '3D'}" concluída na Bambu Lab!`
+      })
+    })
+
+    return () => {
+      unsubFile()
+      unsubStatus()
+      unsubFinished()
+    }
   }, [])
+
+  const handleImportFileToCalc = (fileData) => {
+    if (!fileData?.contentBase64) return
+    const file = base64ToFile(fileData.contentBase64, fileData.fileName)
+    setExternalCalcFile({ file, ts: Date.now() })
+    setGlobalBanner(null)
+    setActiveTab('calc')
+  }
 
   const handleSendTo3mf = (svg, name) => {
     setSharedSvg(svg)
@@ -87,7 +141,7 @@ export default function App() {
     <div className="tm-shell">
       <aside className="tm-sidebar">
         <div className="tm-brand">
-          <div className="tm-brand-mark">M</div>
+          <img className="tm-brand-mark" src="./assets/makerops-icon.png" alt="MakerOps" style={{ width: 40, height: 40, borderRadius: 10, objectFit: "cover", background: "#fff", padding: 2 }} />
           <div>
             <strong>MakerOps</strong>
             <span>Estoque • Custos • Lab 3D</span>
@@ -109,6 +163,9 @@ export default function App() {
                   >
                     <Icon size={17} />
                     <span>{item.label}</span>
+                    {item.id === 'bambu' && printerStatus?.connected && (
+                      <span className="tm-live-dot" title="Impressora conectada" />
+                    )}
                   </button>
                 )
               })}
@@ -120,14 +177,39 @@ export default function App() {
           <div className="tm-kwh-chip" onClick={() => setActiveTab('energy')}>
             <Zap size={14} />
             <span>
-              kW/h: <strong>R$ {Number(energySettings?.calculated_kwh_price || 0.95).toFixed(4)}</strong>
+              kW/h:{' '}
+              <strong>R$ {Number(energySettings?.calculated_kwh_price || 0.95).toFixed(4)}</strong>
             </span>
           </div>
-          <small>SQLite Local • v1.0.0</small>
+          <small>MakerOps • v1.0.0</small>
         </div>
       </aside>
 
       <main className="tm-main">
+        {globalBanner && (
+          <div className="tm-global-banner">
+            <span>{globalBanner.text}</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {globalBanner.type === 'file' && (
+                <button
+                  type="button"
+                  className="tm-btn tm-btn-sm tm-btn-primary"
+                  onClick={() => handleImportFileToCalc(globalBanner.fileInfo)}
+                >
+                  Abrir na Calculadora 3D
+                </button>
+              )}
+              <button
+                type="button"
+                className="tm-btn tm-btn-sm tm-btn-secondary"
+                onClick={() => setGlobalBanner(null)}
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'dashboard' && (
           <DashboardPage onNavigate={setActiveTab} refreshSignal={refreshSignal} />
         )}
@@ -137,10 +219,20 @@ export default function App() {
         {activeTab === 'jobs' && (
           <PrintJobsPage onNavigate={setActiveTab} onChanged={reloadSharedDb} />
         )}
+        {activeTab === 'bambu' && (
+          <BambuPage
+            filaments={filaments}
+            printerStatus={printerStatus}
+            detectedFiles={detectedFiles}
+            onImportFileToCalc={handleImportFileToCalc}
+            onSettingsChanged={reloadSharedDb}
+          />
+        )}
         {activeTab === 'calc' && (
           <div className="tm-lab-host">
             <Calculadora3DPage
               initialData={calcInitialData}
+              externalFile={externalCalcFile}
               isEmbeddedInLab={true}
               dbEnergy={energySettings}
               dbFilaments={filaments}

@@ -4,7 +4,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { preprocessImageToImageData, imageToSvgString, loadImage } from '../utils/vectorizer'
-import { export3MF, exportSTL } from '../utils/export3mf'
+import { export3MF, exportSTL, generate3MFBytes } from '../utils/export3mf'
+import { dbClient } from '../services/dbClient'
 
 // Presets de amostra para chaveiro
 const KEYCHAIN_PRESETS = [
@@ -977,6 +978,14 @@ export default function LabKeychain({ initialSvg, initialName, onCalculateCost }
               >
                 <i className="fa-solid fa-file-zipper"></i>{' '}
                 {isExporting ? 'Exportando 3MF...' : 'Baixar Chaveiro .3MF (Bambu Studio)'}
+              </button>
+              <button
+                type="button"
+                className="btn-lab-secondary"
+                onClick={handleOpenInBambuStudio}
+                disabled={isExporting}
+              >
+                <i className="fa-solid fa-arrow-up-right-from-square"></i> Abrir no Bambu Studio
               </button>
 
               <button className="btn-lab-secondary" onClick={handleExportSTL}>

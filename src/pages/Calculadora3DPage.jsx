@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { parse3mfFile } from '../utils/parse3mf'
 import Viewer3D from '../components/Viewer3D'
 
-export default function Calculadora3DPage({ initialData, isEmbeddedInLab = false, dbEnergy = null, dbFilaments = [], onSaveJobToDb = null, onNavigateToJobs = null }) {
+export default function Calculadora3DPage({ initialData, externalFile = null, isEmbeddedInLab = false, dbEnergy = null, dbFilaments = [], onSaveJobToDb = null, onNavigateToJobs = null }) {
   // ── Modo Embed & Roteamento ──────────────────────────────────────
   const isEmbed = useMemo(() => {
     const params = new URLSearchParams(window.location.search)

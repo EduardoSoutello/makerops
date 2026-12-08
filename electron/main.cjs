@@ -2,9 +2,11 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { TentakDatabase } = require('./database.cjs')
+const { BambuService } = require('./bambuService.cjs')
 
 let mainWindow = null
 let db = null
+let bambu = null
 
 function resolveWasmPath() {
   const unpacked = path.join(
@@ -36,10 +38,69 @@ function resolveDatabasePath() {
   }
 }
 
+function sendToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload)
+  }
+}
+
 async function initDatabase() {
   const dbPath = resolveDatabasePath()
   db = new TentakDatabase(dbPath, resolveWasmPath())
   await db.init()
+
+  bambu = new BambuService(path.dirname(dbPath))
+  const cfg = db.getBambuSettings()
+  if (cfg) {
+    if (!cfg.studio_exe_path) {
+      const detected = bambu.detectBambuStudioExe()
+      if (detected) db.saveBambuSettings({ ...cfg, studio_exe_path: detected })
+    }
+    if (cfg.watch_enabled && cfg.watch_folder) {
+      bambu.startWatchFolder(cfg.watch_folder, (fileInfo) => {
+        sendToRenderer('bambu:fileDetected', fileInfo)
+      })
+    }
+    if (cfg.auto_connect && cfg.printer_ip && cfg.printer_serial && cfg.printer_access_code) {
+      startBambuMqtt(cfg)
+    }
+  }
+}
+
+function startBambuMqtt(cfg) {
+  return bambu.connectPrinter(cfg, {
+    onStatus: (status) => {
+      sendToRenderer('bambu:printerStatus', status)
+    },
+    onPrintFinished: (status) => {
+      const currentCfg = db.getBambuSettings()
+      let autoDeductedJob = null
+      if (currentCfg && currentCfg.auto_deduct_on_finish) {
+        // Procura impressão ativa (imprimindo ou fila) com nome compatível ou a mais recente ainda não baixada
+        const jobs = db.listPrintJobs()
+        const jobNameLower = String(status.jobName || '').toLowerCase()
+        const match =
+          jobs.find(
+            (j) =>
+              !j.filament_deducted &&
+              (j.status === 'imprimindo' || j.status === 'fila') &&
+              jobNameLower &&
+              (jobNameLower.includes(String(j.title || '').toLowerCase()) ||
+                String(j.file_name || '').toLowerCase().includes(jobNameLower))
+          ) ||
+          jobs.find((j) => !j.filament_deducted && j.status === 'imprimindo')
+
+        if (match) {
+          db.updatePrintJobStatus(match.id, 'concluido')
+          autoDeductedJob = db.deductPrintJobFilaments(match.id)
+        }
+      }
+      sendToRenderer('bambu:printFinished', {
+        status,
+        autoDeductedJob
+      })
+    }
+  })
 }
 
 function registerIpcHandlers() {
@@ -96,6 +157,94 @@ function registerIpcHandlers() {
   ipcMain.handle('db:deductPrintJobFilaments', (_e, id) => db.deductPrintJobFilaments(id))
   ipcMain.handle('db:restorePrintJobFilaments', (_e, id) => db.restorePrintJobFilaments(id))
   ipcMain.handle('db:deletePrintJob', (_e, id) => db.deletePrintJob(id))
+
+  // ==================== BAMBU STUDIO & LAN MQTT ====================
+  ipcMain.handle('bambu:getSettings', () => {
+    const cfg = db.getBambuSettings()
+    return {
+      ...cfg,
+      detected_exe_path: bambu.detectBambuStudioExe(cfg?.studio_exe_path || '')
+    }
+  })
+
+  ipcMain.handle('bambu:saveSettings', (_e, payload) => {
+    const saved = db.saveBambuSettings(payload)
+    if (saved.watch_enabled && saved.watch_folder) {
+      bambu.startWatchFolder(saved.watch_folder, (fileInfo) => {
+        sendToRenderer('bambu:fileDetected', fileInfo)
+      })
+    } else {
+      bambu.stopWatchFolder()
+    }
+    return {
+      ...saved,
+      detected_exe_path: bambu.detectBambuStudioExe(saved.studio_exe_path || '')
+    }
+  })
+
+  ipcMain.handle('bambu:selectStudioExe', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Selecionar executável do Bambu Studio',
+      filters: [{ name: 'Executável Windows', extensions: ['exe'] }],
+      properties: ['openFile']
+    })
+    if (res.canceled || !res.filePaths?.length) return { canceled: true }
+    return { canceled: false, path: res.filePaths[0] }
+  })
+
+  ipcMain.handle('bambu:selectWatchFolder', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Selecionar pasta monitorada de projetos (.3mf / .gcode)',
+      properties: ['openDirectory']
+    })
+    if (res.canceled || !res.filePaths?.length) return { canceled: true }
+    return { canceled: false, path: res.filePaths[0] }
+  })
+
+  ipcMain.handle('bambu:openInStudio', (_e, fileName, bytes) => {
+    const cfg = db.getBambuSettings()
+    return bambu.openInBambuStudio(fileName, bytes, cfg?.studio_exe_path || '')
+  })
+
+  ipcMain.handle('bambu:openExistingInStudio', (_e, filePath) => {
+    const cfg = db.getBambuSettings()
+    return bambu.openExistingFileInStudio(filePath, cfg?.studio_exe_path || '')
+  })
+
+  ipcMain.handle('bambu:listWatchFiles', () => {
+    const cfg = db.getBambuSettings()
+    return bambu.listWatchFolderFiles(cfg?.watch_folder || '')
+  })
+
+  ipcMain.handle('bambu:readLocalFile', (_e, fullPath) => {
+    return bambu.readLocalFileBase64(fullPath)
+  })
+
+  ipcMain.handle('bambu:connectPrinter', (_e, overrideCfg) => {
+    const cfg = overrideCfg ? db.saveBambuSettings(overrideCfg) : db.getBambuSettings()
+    return startBambuMqtt(cfg)
+  })
+
+  ipcMain.handle('bambu:disconnectPrinter', () => {
+    return bambu.disconnectPrinter()
+  })
+
+  ipcMain.handle('bambu:getPrinterStatus', () => {
+    return bambu.getPrinterStatus()
+  })
+
+  ipcMain.handle('bambu:listAmsLinks', () => db.listAmsSlotLinks())
+  ipcMain.handle('bambu:setAmsLink', (_e, slotKey, filamentId) =>
+    db.setAmsSlotLink(slotKey, filamentId)
+  )
+}
+
+function resolveAppIcon() {
+  const ico = path.join(__dirname, '..', 'build', 'icon.ico');
+  if (fs.existsSync(ico)) return ico;
+  const png = path.join(__dirname, '..', 'dist', 'assets', 'makerops-icon.png');
+  if (fs.existsSync(png)) return png;
+  return undefined;
 }
 
 function createWindow() {
@@ -105,6 +254,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'MakerOps — Estoque, Precificação & Lab 3D',
+    icon: resolveAppIcon(),
     backgroundColor: '#0b0c12',
     autoHideMenuBar: true,
     webPreferences: {
@@ -133,6 +283,9 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  if (bambu) {
+    bambu.stopWatchFolder()
+    bambu.disconnectPrinter()
+  }
   if (process.platform !== 'darwin') app.quit()
 })
-

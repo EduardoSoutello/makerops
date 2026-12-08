@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js'
-import { export3MF, exportSTL } from '../utils/export3mf'
+import { export3MF, exportSTL, generate3MFBytes } from '../utils/export3mf'
+import { dbClient } from '../services/dbClient'
 import { loadImage, imageToSvgString } from '../utils/vectorizer'
 
 // Logo oficial da Tentak usada como modelo padrão no Extrusor 3D
@@ -424,6 +425,25 @@ export default function LabSvg3MF({ inputSvg, initialName, onCalculateCost }) {
     }
   }
 
+  // Abrir direto no Bambu Studio (1 clique)
+  const handleOpenInBambuStudio = async () => {
+    const { baseMesh, reliefMesh } = partsRef.current
+    if (!reliefMesh) return
+    setIsExporting(true)
+    try {
+      const parts = []
+      if (baseMesh) parts.push({ name: 'Base', mesh: baseMesh })
+      parts.push({ name: 'Relevo', mesh: reliefMesh })
+      const bytes = await generate3MFBytes(parts)
+      const res = await dbClient.bambuOpenInStudio(`${fileName || 'modelo-tentak'}.3mf`, bytes)
+      if (!res?.ok) alert(res?.error || 'Não foi possível abrir o Bambu Studio.')
+    } catch (e) {
+      console.error('Erro ao abrir no Bambu Studio:', e)
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
   // Exportar STL
   const handleExportSTL = () => {
     const { combinedGroup } = partsRef.current
@@ -721,6 +741,14 @@ export default function LabSvg3MF({ inputSvg, initialName, onCalculateCost }) {
               >
                 <i className="fa-solid fa-file-zipper"></i>{' '}
                 {isExporting ? 'Empacotando 3MF...' : 'Baixar Arquivo .3MF (Bambu / Orca)'}
+              </button>
+              <button
+                type="button"
+                className="btn-lab-secondary"
+                onClick={handleOpenInBambuStudio}
+                disabled={isExporting}
+              >
+                <i className="fa-solid fa-arrow-up-right-from-square"></i> Abrir no Bambu Studio
               </button>
 
               <button className="btn-lab-secondary" onClick={handleExportSTL}>

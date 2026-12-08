@@ -19,6 +19,7 @@
     "imagetracerjs": "^1.2.6",
     "jszip": "^3.10.2",
     "lucide-react": "^0.475.0",
+    "mqtt": "^5.17.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "sql.js": "^1.13.0",
@@ -40,7 +41,9 @@
       "dist/**/*",
       "electron/**/*",
       "node_modules/sql.js/dist/sql-wasm.wasm",
-      "package.json"
+      "package.json",
+      "build/icon.ico",
+      "build/icon.png"
     ],
     "asarUnpack": [
       "node_modules/sql.js/dist/sql-wasm.wasm"
@@ -53,7 +56,8 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
@@ -64,7 +68,10 @@
       "createStartMenuShortcut": true,
       "shortcutName": "MakerOps",
       "include": "build/installer.nsh",
-      "artifactName": "MakerOps-Setup-${version}.exe"
+      "artifactName": "MakerOps-Setup-${version}.exe",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
     }
   }
 }
