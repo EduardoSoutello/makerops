@@ -199,6 +199,18 @@ class TentakDatabase {
         FOREIGN KEY (filament_id) REFERENCES filaments(id) ON DELETE SET NULL
       );
 
+      CREATE TABLE IF NOT EXISTS print_job_inventory_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        print_job_id INTEGER NOT NULL,
+        inventory_item_id INTEGER,
+        item_name TEXT NOT NULL,
+        unit TEXT NOT NULL DEFAULT 'un',
+        unit_cost REAL NOT NULL DEFAULT 0,
+        quantity_used REAL NOT NULL DEFAULT 0,
+        FOREIGN KEY (print_job_id) REFERENCES print_jobs(id) ON DELETE CASCADE,
+        FOREIGN KEY (inventory_item_id) REFERENCES inventory_items(id) ON DELETE SET NULL
+      );
+
       CREATE TABLE IF NOT EXISTS bambu_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         studio_exe_path TEXT DEFAULT 'C:\Program Files\Bambu Studio\bambu-studio.exe',
@@ -458,6 +470,10 @@ class TentakDatabase {
     if (!cols.includes('supplier')) {
       this._run("ALTER TABLE inventory_movements ADD COLUMN supplier TEXT DEFAULT ''")
     }
+    const jobCols = this._all('PRAGMA table_info(print_jobs)').map((c) => c.name)
+    if (!jobCols.includes('supplies_cost')) {
+      this._run('ALTER TABLE print_jobs ADD COLUMN supplies_cost REAL NOT NULL DEFAULT 0')
+    }
   }
 
   listInventoryItems() {
@@ -640,22 +656,24 @@ class TentakDatabase {
     const jobs = this._all('SELECT * FROM print_jobs ORDER BY id DESC')
     return jobs.map((job) => ({
       ...job,
-      filaments: this._all('SELECT * FROM print_job_filaments WHERE print_job_id = ?', [job.id])
+      filaments: this._all('SELECT * FROM print_job_filaments WHERE print_job_id = ?', [job.id]),
+      inventory_items: this._all('SELECT * FROM print_job_inventory_items WHERE print_job_id = ?', [job.id])
     }))
   }
 
   createPrintJob(data) {
     const quantity = Math.max(1, Number(data.quantity) || 1)
     const filaments = Array.isArray(data.filaments) ? data.filaments : []
+    const inventoryItems = Array.isArray(data.inventory_items) ? data.inventory_items : []
     const totalWeightG =
       filaments.reduce((acc, f) => acc + (Number(f.weight_grams) || 0), 0) * quantity
 
     const id = this._run(
       `INSERT INTO print_jobs (
         title, client_name, status, quantity, print_hours, print_minutes, power_watts, kwh_rate,
-        filament_cost, energy_cost, painting_cost, additional_costs, total_cost, profit_margin,
+        filament_cost, energy_cost, supplies_cost, painting_cost, additional_costs, total_cost, profit_margin,
         sale_price, net_profit, total_weight_g, filament_deducted, file_name, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       [
         String(data.title || 'Impressão 3D').trim(),
         String(data.client_name || '').trim(),
@@ -667,6 +685,7 @@ class TentakDatabase {
         Number(data.kwh_rate) || 0.95,
         Number(data.filament_cost) || 0,
         Number(data.energy_cost) || 0,
+        Number(data.supplies_cost) || 0,
         Number(data.painting_cost) || 0,
         Number(data.additional_costs) || 0,
         Number(data.total_cost) || 0,
@@ -693,6 +712,23 @@ class TentakDatabase {
       )
     }
 
+    for (const inv of inventoryItems) {
+      const usedQty = Math.max(0, Number(inv.quantity_used) || 0)
+      if (usedQty <= 0) continue
+      this._run(
+        `INSERT INTO print_job_inventory_items (print_job_id, inventory_item_id, item_name, unit, unit_cost, quantity_used)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          inv.inventory_item_id ? Number(inv.inventory_item_id) : null,
+          String(inv.item_name || inv.name || 'Insumo'),
+          String(inv.unit || 'un'),
+          Number(inv.unit_cost) || 0,
+          usedQty
+        ]
+      )
+    }
+
     if (data.deduct_filaments) {
       this.deductPrintJobFilaments(id)
     } else {
@@ -701,6 +737,7 @@ class TentakDatabase {
 
     const created = this._get('SELECT * FROM print_jobs WHERE id = ?', [id])
     created.filaments = this._all('SELECT * FROM print_job_filaments WHERE print_job_id = ?', [id])
+    created.inventory_items = this._all('SELECT * FROM print_job_inventory_items WHERE print_job_id = ?', [id])
     return created
   }
 
@@ -742,6 +779,19 @@ class TentakDatabase {
       }
     }
 
+    const invItems = this._all('SELECT * FROM print_job_inventory_items WHERE print_job_id = ?', [job.id])
+    for (const inv of invItems) {
+      if (inv.inventory_item_id && inv.quantity_used > 0) {
+        const totalUsed = Number((inv.quantity_used * qty).toFixed(4))
+        this.adjustInventoryQuantity(
+          inv.inventory_item_id,
+          -totalUsed,
+          'uso_impressao',
+          `Baixa da impressão #${job.id}: ${job.title}`
+        )
+      }
+    }
+
     this._run(
       `UPDATE print_jobs SET filament_deducted = 1, updated_at = datetime('now', 'localtime') WHERE id = ?`,
       [job.id]
@@ -749,6 +799,7 @@ class TentakDatabase {
     this.persist()
     const updated = this._get('SELECT * FROM print_jobs WHERE id = ?', [job.id])
     updated.filaments = items
+    updated.inventory_items = invItems
     return updated
   }
 
@@ -777,6 +828,19 @@ class TentakDatabase {
       }
     }
 
+    const invItems = this._all('SELECT * FROM print_job_inventory_items WHERE print_job_id = ?', [job.id])
+    for (const inv of invItems) {
+      if (inv.inventory_item_id && inv.quantity_used > 0) {
+        const totalUsed = Number((inv.quantity_used * qty).toFixed(4))
+        this.adjustInventoryQuantity(
+          inv.inventory_item_id,
+          totalUsed,
+          'entrada',
+          `Estorno da impressão #${job.id}: ${job.title}`
+        )
+      }
+    }
+
     this._run(
       `UPDATE print_jobs SET filament_deducted = 0, updated_at = datetime('now', 'localtime') WHERE id = ?`,
       [job.id]
@@ -784,6 +848,7 @@ class TentakDatabase {
     this.persist()
     const updated = this._get('SELECT * FROM print_jobs WHERE id = ?', [job.id])
     updated.filaments = items
+    updated.inventory_items = invItems
     return updated
   }
 

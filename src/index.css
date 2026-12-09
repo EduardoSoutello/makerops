@@ -1051,3 +1051,5 @@ body,
   font-size: 13px;
   font-weight: 500;
 }
+
+.seg-supplies, .dot-supplies { background: linear-gradient(90deg, #10b981, #34d399); }

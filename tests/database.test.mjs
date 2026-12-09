@@ -144,3 +144,51 @@ test('Estoque geral: reposição com preço diferente calcula custo médio ponde
 
   fs.rmSync(tmpFile, { force: true })
 })
+
+test('Impressão 3D: baixa e estorno automático de insumos do Estoque Geral', async () => {
+  const tmpFile = path.join(os.tmpdir(), `makerops-test-job-supplies-${Date.now()}.sqlite`)
+  const wasmFile = path.resolve('node_modules/sql.js/dist/sql-wasm.wasm')
+  const db = new TentakDatabase(tmpFile, wasmFile)
+  await db.init()
+
+  const argola = db.createInventoryItem({
+    name: 'Argola 25mm',
+    category: 'Ferragem / Chaveiros',
+    unit: 'un',
+    quantity: 50,
+    min_quantity: 5,
+    unit_cost: 0.35
+  })
+
+  const job = db.createPrintJob({
+    title: 'Lote 10 Chaveiros Tentak',
+    quantity: 10,
+    supplies_cost: 3.5,
+    total_cost: 12.0,
+    sale_price: 40.0,
+    net_profit: 28.0,
+    deduct_filaments: true,
+    filaments: [],
+    inventory_items: [
+      {
+        inventory_item_id: argola.id,
+        item_name: argola.name,
+        unit: argola.unit,
+        unit_cost: argola.unit_cost,
+        quantity_used: 1
+      }
+    ]
+  })
+
+  assert.equal(job.supplies_cost, 3.5)
+  assert.equal(job.inventory_items.length, 1)
+
+  const afterDeduct = db.listInventoryItems().find((i) => i.id === argola.id)
+  assert.equal(afterDeduct.quantity, 40)
+
+  db.restorePrintJobFilaments(job.id)
+  const afterRestore = db.listInventoryItems().find((i) => i.id === argola.id)
+  assert.equal(afterRestore.quantity, 50)
+
+  fs.rmSync(tmpFile, { force: true })
+})

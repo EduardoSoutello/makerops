@@ -91,6 +91,94 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
   const [energyRate, setEnergyRate] = useState(0.95)
   const [additionalCosts, setAdditionalCosts] = useState(2.0)
   
+  // Insumos do Estoque Geral (separado entre Tempo de Impressão e Pintura)
+  const [hasSupplies, setHasSupplies] = useState(false)
+  const [selectedSupplies, setSelectedSupplies] = useState([])
+
+  const handleToggleSupplies = (enabled) => {
+    setHasSupplies(enabled)
+    if (enabled && selectedSupplies.length === 0 && dbInventory.length > 0) {
+      const first = dbInventory[0]
+      setSelectedSupplies([
+        {
+          id: 1,
+          inventoryItemId: first.id,
+          name: first.name,
+          unit: first.unit || 'un',
+          unitCost: Number(first.unit_cost) || 0,
+          availableQty: Number(first.quantity) || 0,
+          quantityUsed: 1
+        }
+      ])
+    }
+  }
+
+  const addSupplyRow = () => {
+    const nextId = selectedSupplies.length ? Math.max(...selectedSupplies.map((s) => s.id)) + 1 : 1
+    const usedIds = new Set(selectedSupplies.map((s) => Number(s.inventoryItemId)))
+    const candidate = dbInventory.find((i) => !usedIds.has(Number(i.id))) || dbInventory[0]
+    if (!candidate) return
+    setSelectedSupplies([
+      ...selectedSupplies,
+      {
+        id: nextId,
+        inventoryItemId: candidate.id,
+        name: candidate.name,
+        unit: candidate.unit || 'un',
+        unitCost: Number(candidate.unit_cost) || 0,
+        availableQty: Number(candidate.quantity) || 0,
+        quantityUsed: 1
+      }
+    ])
+  }
+
+  const removeSupplyRow = (rowId) => {
+    setSelectedSupplies(selectedSupplies.filter((s) => s.id !== rowId))
+  }
+
+  const selectSupplyItem = (rowId, invIdStr) => {
+    const found = dbInventory.find((i) => String(i.id) === String(invIdStr))
+    if (!found) return
+    setSelectedSupplies((prev) =>
+      prev.map((row) =>
+        row.id === rowId
+          ? {
+              ...row,
+              inventoryItemId: found.id,
+              name: found.name,
+              unit: found.unit || 'un',
+              unitCost: Number(found.unit_cost) || 0,
+              availableQty: Number(found.quantity) || 0
+            }
+          : row
+      )
+    )
+  }
+
+  const updateSupplyQty = (rowId, value) => {
+    setSelectedSupplies((prev) =>
+      prev.map((row) => (row.id === rowId ? { ...row, quantityUsed: value } : row))
+    )
+  }
+
+  // Mantém saldo/custo dos insumos sincronizados quando o Estoque Geral muda
+  useEffect(() => {
+    if (!dbInventory || dbInventory.length === 0) return
+    setSelectedSupplies((prev) =>
+      prev.map((row) => {
+        const latest = dbInventory.find((i) => Number(i.id) === Number(row.inventoryItemId))
+        if (!latest) return row
+        return {
+          ...row,
+          name: latest.name,
+          unit: latest.unit || 'un',
+          unitCost: Number(latest.unit_cost) || 0,
+          availableQty: Number(latest.quantity) || 0
+        }
+      })
+    )
+  }, [dbInventory])
+
   // Pintura e Pós-Processamento
   const [hasPainting, setHasPainting] = useState(false)
   const [paintUnitCost, setPaintUnitCost] = useState(6.0)
@@ -179,11 +267,12 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
       kwh_rate: Number(energyRate) || 0.95,
       filament_cost: Number((calculations.totalFilamentCost * qty).toFixed(2)),
       energy_cost: Number((calculations.energyCost * qty).toFixed(2)),
+      supplies_cost: Number((calculations.totalSuppliesCost * qty).toFixed(2)),
       painting_cost: Number((calculations.totalPaintingCost * qty).toFixed(2)),
       additional_costs: Number((calculations.addCost * qty).toFixed(2)),
       total_cost: Number((calculations.totalCost * qty).toFixed(2)),
       profit_margin: Number(profitMargin) || 100,
-      sale_price: Number((calculations.finalSalePrice * qty).toFixed(2)),
+      sale_price: Number((calculations.finalPrice * qty).toFixed(2)),
       net_profit: Number((calculations.netProfit * qty).toFixed(2)),
       deduct_filaments: deductOnSave,
       file_name: uploadedFileSummary?.fileName || '',
@@ -192,7 +281,18 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
         filament_name: f.name || 'Filamento',
         price_per_kg: Number(f.pricePerKg) || 0,
         weight_grams: Number(f.weightGrams) || 0
-      }))
+      })),
+      inventory_items: hasSupplies
+        ? calculations.suppliesBreakdown
+            .filter(s => s.quantityUsed > 0)
+            .map(s => ({
+              inventory_item_id: s.inventoryItemId || null,
+              item_name: s.name || 'Insumo',
+              unit: s.unit || 'un',
+              unit_cost: Number(s.unitCost) || 0,
+              quantity_used: Number(s.quantityUsed) || 0
+            }))
+        : []
     })
     setSaveFeedback(deductOnSave ? 'Salvo no MakerOps com baixa automática no estoque!' : 'Orçamento/impressão salvo no MakerOps!')
     setTimeout(() => setSaveFeedback(''), 4500)
@@ -340,13 +440,36 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
 
     const addCost = parseFloat(additionalCosts) || 0
 
+    const qtyMultiplier = Math.max(1, Number(jobQuantity) || 1)
+    let totalSuppliesCost = 0
+    const suppliesBreakdown = hasSupplies
+      ? selectedSupplies.map((s) => {
+          const used = Math.max(0, parseFloat(s.quantityUsed) || 0)
+          const unitCost = Math.max(0, parseFloat(s.unitCost) || 0)
+          const available = Math.max(0, parseFloat(s.availableQty) || 0)
+          const subtotal = used * unitCost
+          const totalNeeded = used * qtyMultiplier
+          totalSuppliesCost += subtotal
+          return {
+            ...s,
+            quantityUsed: used,
+            unitCost,
+            availableQty: available,
+            subtotal,
+            totalNeeded,
+            remainingAfter: available - totalNeeded,
+            exceedsStock: totalNeeded > available
+          }
+        })
+      : []
+
     const paintUnit = parseFloat(paintUnitCost) || 0
     const bottles = parseFloat(paintBottles) || 0
     const paintMaterialCost = hasPainting ? paintUnit * bottles : 0
     const laborCost = hasPainting ? (parseFloat(paintLabor) || 0) : 0
     const totalPaintingCost = paintMaterialCost + laborCost
 
-    const totalCost = totalFilamentCost + energyCost + addCost + totalPaintingCost
+    const totalCost = totalFilamentCost + energyCost + addCost + totalSuppliesCost + totalPaintingCost
 
     const margin = parseFloat(profitMargin) || 0
     const suggestedPrice = totalCost * (1 + margin / 100)
@@ -365,6 +488,8 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
       durationHours,
       energyCost,
       addCost,
+      suppliesBreakdown,
+      totalSuppliesCost,
       paintMaterialCost,
       laborCost,
       totalPaintingCost,
@@ -381,6 +506,9 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
     powerWatts,
     energyRate,
     additionalCosts,
+    hasSupplies,
+    selectedSupplies,
+    jobQuantity,
     hasPainting,
     paintUnitCost,
     paintBottles,
@@ -417,7 +545,17 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
     lines.push(`  • Custo de Energia: ${formatBRL(calculations.energyCost)}`)
 
     if (calculations.addCost > 0) {
-      lines.push(`\n🔧 *INSUMOS & DESGASTE:* ${formatBRL(calculations.addCost)}`)
+      lines.push(`\n🔧 *DESGASTE / EXTRAS:* ${formatBRL(calculations.addCost)}`)
+    }
+
+    if (hasSupplies && calculations.suppliesBreakdown.length > 0) {
+      lines.push(`\n📦 *INSUMOS DO ESTOQUE:*`)
+      calculations.suppliesBreakdown.forEach((s) => {
+        if (s.quantityUsed > 0) {
+          lines.push(`  • ${s.name}: ${s.quantityUsed} ${s.unit} → ${formatBRL(s.subtotal)}`)
+        }
+      })
+      lines.push(`  • Total Insumos: ${formatBRL(calculations.totalSuppliesCost)}`)
     }
 
     if (hasPainting) {
@@ -464,6 +602,7 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
   const filamentPercent = Math.min(100, (calculations.totalFilamentCost / safeTotal) * 100)
   const energyPercent = Math.min(100, (calculations.energyCost / safeTotal) * 100)
   const addPercent = Math.min(100, (calculations.addCost / safeTotal) * 100)
+  const suppliesPercent = Math.min(100, (calculations.totalSuppliesCost / safeTotal) * 100)
   const paintPercent = Math.min(100, (calculations.totalPaintingCost / safeTotal) * 100)
 
   return (
@@ -873,7 +1012,7 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                   </div>
 
                   <div className="calc-input-group">
-                    <label className="calc-input-label">Desgaste &amp; Insumos Fixos</label>
+                    <label className="calc-input-label">Desgaste de Máquina / Extras</label>
                     <div className="calc-input-with-prefix">
                       <span className="calc-prefix">R$</span>
                       <input
@@ -890,11 +1029,127 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                 </div>
               </div>
 
-              {/* SEÇÃO 3: PINTURA E PÓS-PROCESSAMENTO */}
+              {/* SEÇÃO 3: INSUMOS DO ESTOQUE */}
               <div className="calc-card-section">
                 <div className="calc-section-header">
                   <div className="calc-section-title-wrapper">
                     <span className="calc-section-badge">3</span>
+                    <h3 className="calc-section-title">Insumos do Estoque</h3>
+                  </div>
+                  <label className="calc-toggle-switch">
+                    <input
+                      type="checkbox"
+                      checked={hasSupplies}
+                      onChange={(e) => handleToggleSupplies(e.target.checked)}
+                    />
+                    <span className="calc-toggle-slider"></span>
+                    <span className="calc-toggle-text">{hasSupplies ? 'Ativado' : 'Não se aplica'}</span>
+                  </label>
+                </div>
+
+                {hasSupplies ? (
+                  <div className="calc-painting-fields fade-in-up">
+                    {dbInventory.length === 0 ? (
+                      <p className="calc-painting-disabled-notice" style={{ margin: 0 }}>
+                        Nenhum insumo cadastrado no <strong>Estoque Geral</strong> ainda. Cadastre argolas, ímãs, embalagens ou parafusos lá para selecioná-los aqui.
+                      </p>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          {selectedSupplies.map((row) => {
+                            const breakdown = calculations.suppliesBreakdown.find((b) => b.id === row.id)
+                            const exceeds = breakdown?.exceedsStock
+                            const remaining = breakdown?.remainingAfter ?? row.availableQty
+                            return (
+                              <div
+                                key={row.id}
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: 'minmax(180px, 1.8fr) 110px 120px auto',
+                                  gap: 10,
+                                  alignItems: 'end',
+                                  padding: 10,
+                                  borderRadius: 10,
+                                  background: 'rgba(255,255,255,0.03)',
+                                  border: exceeds
+                                    ? '1px solid rgba(239, 68, 68, 0.55)'
+                                    : '1px solid rgba(255,255,255,0.08)'
+                                }}
+                              >
+                                <div className="calc-input-group" style={{ margin: 0 }}>
+                                  <label className="calc-input-label">Insumo (Estoque Geral)</label>
+                                  <select
+                                    className="calc-input-number"
+                                    value={row.inventoryItemId || ''}
+                                    onChange={(e) => selectSupplyItem(row.id, e.target.value)}
+                                  >
+                                    {dbInventory.map((inv) => (
+                                      <option key={inv.id} value={inv.id}>
+                                        {inv.name} — Saldo: {inv.quantity} {inv.unit} ({formatBRL(inv.unit_cost)}/{inv.unit})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="calc-input-group" style={{ margin: 0 }}>
+                                  <label className="calc-input-label">Qtd. ({row.unit})</label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    className="calc-input-number"
+                                    value={row.quantityUsed}
+                                    onChange={(e) => updateSupplyQty(row.id, e.target.value)}
+                                  />
+                                </div>
+
+                                <div style={{ fontSize: 12, lineHeight: 1.4 }}>
+                                  <div>
+                                    Custo: <strong>{formatBRL(breakdown?.subtotal || 0)}</strong>
+                                  </div>
+                                  <div style={{ color: exceeds ? '#f87171' : '#34d399' }}>
+                                    {exceeds
+                                      ? `Falta ${Math.abs(remaining).toFixed(2)} ${row.unit} no estoque`
+                                      : `Restará: ${Number(remaining.toFixed(2))} ${row.unit}`}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className="calc-btn-remove-filament"
+                                  title="Remover insumo"
+                                  onClick={() => removeSupplyRow(row.id)}
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            )
+                          })}
+                        </div>
+
+                        <div style={{ marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                          <button type="button" className="calc-btn-add-filament" onClick={addSupplyRow}>
+                            + Adicionar Insumo do Estoque
+                          </button>
+                          <span style={{ fontSize: 13 }}>
+                            Total Insumos (por peça): <strong style={{ color: '#34d399' }}>{formatBRL(calculations.totalSuppliesCost)}</strong>
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="calc-painting-disabled-notice">
+                    Esta peça não utiliza insumos extras do estoque (argolas, ímãs, embalagens, parafusos). Ative acima para selecionar e contabilizar direto do seu Estoque Geral.
+                  </p>
+                )}
+              </div>
+
+              {/* SEÇÃO 4: PINTURA E PÓS-PROCESSAMENTO */}
+              <div className="calc-card-section">
+                <div className="calc-section-header">
+                  <div className="calc-section-title-wrapper">
+                    <span className="calc-section-badge">4</span>
                     <h3 className="calc-section-title">Pintura &amp; Pós-Processamento</h3>
                   </div>
                   <label className="calc-toggle-switch">
@@ -994,8 +1249,15 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                     <div
                       className="calc-cost-seg seg-add"
                       style={{ width: `${addPercent}%` }}
-                      title={`Insumos: ${addPercent.toFixed(1)}%`}
+                      title={`Desgaste/Extras: ${addPercent.toFixed(1)}%`}
                     />
+                    {hasSupplies && calculations.totalSuppliesCost > 0 && (
+                      <div
+                        className="calc-cost-seg seg-supplies"
+                        style={{ width: `${suppliesPercent}%` }}
+                        title={`Insumos do Estoque: ${suppliesPercent.toFixed(1)}%`}
+                      />
+                    )}
                     {hasPainting && (
                       <div
                         className="calc-cost-seg seg-paint"
@@ -1007,7 +1269,10 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                   <div className="calc-cost-legend">
                     <span className="legend-item"><i className="legend-dot dot-filament"></i> Filamento ({filamentPercent.toFixed(0)}%)</span>
                     <span className="legend-item"><i className="legend-dot dot-energy"></i> Energia ({energyPercent.toFixed(0)}%)</span>
-                    <span className="legend-item"><i className="legend-dot dot-add"></i> Insumos ({addPercent.toFixed(0)}%)</span>
+                    <span className="legend-item"><i className="legend-dot dot-add"></i> Desgaste ({addPercent.toFixed(0)}%)</span>
+                    {hasSupplies && calculations.totalSuppliesCost > 0 && (
+                      <span className="legend-item"><i className="legend-dot dot-supplies"></i> Insumos ({suppliesPercent.toFixed(0)}%)</span>
+                    )}
                     {hasPainting && <span className="legend-item"><i className="legend-dot dot-paint"></i> Pintura ({paintPercent.toFixed(0)}%)</span>}
                   </div>
                 </div>
@@ -1032,11 +1297,23 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
 
                   <div className="calc-breakdown-row">
                     <span className="calc-breakdown-label">
-                      <span>🔧 Insumos &amp; Desgaste</span>
+                      <span>🔧 Desgaste / Extras Fixos</span>
                       <small>(Bico, adesivo, desgaste)</small>
                     </span>
                     <span className="calc-breakdown-val">{formatBRL(calculations.addCost)}</span>
                   </div>
+
+                  {hasSupplies && (
+                    <div className="calc-breakdown-row">
+                      <span className="calc-breakdown-label">
+                        <span>📦 Insumos do Estoque</span>
+                        <small>({calculations.suppliesBreakdown.filter(s => s.quantityUsed > 0).length} item(ns) do estoque)</small>
+                      </span>
+                      <span className="calc-breakdown-val" style={{ color: '#34d399' }}>
+                        {formatBRL(calculations.totalSuppliesCost)}
+                      </span>
+                    </div>
+                  )}
 
                   {hasPainting && (
                     <div className="calc-breakdown-row highlight-purple">
@@ -1200,7 +1477,7 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                           checked={deductOnSave}
                           onChange={(e) => setDeductOnSave(e.target.checked)}
                         />
-                        <span>Dar baixa automática nos gramas dos filamentos vinculados</span>
+                        <span>Dar baixa automática no estoque (filamentos e insumos vinculados)</span>
                       </label>
                       <button
                         type="button"

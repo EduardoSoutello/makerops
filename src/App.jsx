@@ -59,6 +59,7 @@ export default function App() {
   const [refreshSignal, setRefreshSignal] = useState(0)
   const [energySettings, setEnergySettings] = useState(null)
   const [filaments, setFilaments] = useState([])
+  const [inventoryItems, setInventoryItems] = useState([])
   const [sharedSvg, setSharedSvg] = useState('')
   const [sharedName, setSharedName] = useState('')
   const [calcInitialData, setCalcInitialData] = useState(null)
@@ -75,6 +76,7 @@ export default function App() {
     ])
     setEnergySettings(energy)
     setFilaments(fils || [])
+    setInventoryItems(invs || [])
     if (pStatus) setPrinterStatus(pStatus)
     setRefreshSignal((s) => s + 1)
   }
@@ -236,6 +238,7 @@ export default function App() {
               isEmbeddedInLab={true}
               dbEnergy={energySettings}
               dbFilaments={filaments}
+              dbInventory={inventoryItems}
               onSaveJobToDb={async (payload) => {
                 await dbClient.createPrintJob(payload)
                 await reloadSharedDb()
