@@ -9,7 +9,11 @@ import {
   Wand2,
   Box,
   KeyRound,
-  Cpu
+  Cpu,
+  QrCode,
+  Info,
+  Menu,
+  X
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import EnergyPage from './pages/EnergyPage'
@@ -17,6 +21,8 @@ import FilamentsPage from './pages/FilamentsPage'
 import InventoryPage from './pages/InventoryPage'
 import PrintJobsPage from './pages/PrintJobsPage'
 import BambuPage from './pages/BambuPage'
+import MobileAccessPage from './pages/MobileAccessPage'
+import AboutPage from './pages/AboutPage'
 import Calculadora3DPage from './pages/Calculadora3DPage'
 import LabVectorizer from './components/LabVectorizer'
 import LabSvg3MF from './components/LabSvg3MF'
@@ -43,6 +49,13 @@ const NAV_GROUPS = [
       { id: 'svg3mf', label: 'Extrusor SVG → 3MF', icon: Box },
       { id: 'keychain', label: 'Criador de Chaveiros', icon: KeyRound }
     ]
+  },
+  {
+    title: 'Rede & Institucional',
+    items: [
+      { id: 'mobile', label: 'Acesso Mobile (QR)', icon: QrCode },
+      { id: 'about', label: 'Quem Somos Nós', icon: Info }
+    ]
   }
 ]
 
@@ -56,6 +69,7 @@ function base64ToFile(base64, fileName) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshSignal, setRefreshSignal] = useState(0)
   const [energySettings, setEnergySettings] = useState(null)
   const [filaments, setFilaments] = useState([])
@@ -69,9 +83,10 @@ export default function App() {
   const [globalBanner, setGlobalBanner] = useState(null)
 
   const reloadSharedDb = async () => {
-    const [energy, fils, pStatus] = await Promise.all([
+    const [energy, fils, invs, pStatus] = await Promise.all([
       dbClient.getEnergy(),
       dbClient.listFilaments(false),
+      dbClient.listInventory(),
       dbClient.bambuGetPrinterStatus()
     ])
     setEnergySettings(energy)
@@ -107,43 +122,87 @@ export default function App() {
       })
     })
 
+    const unsubLan = dbClient.onLanDataChanged(() => {
+      reloadSharedDb()
+    })
+
     return () => {
       unsubFile()
       unsubStatus()
       unsubFinished()
+      unsubLan()
     }
   }, [])
+
+  const navigateTab = (id) => {
+    setActiveTab(id)
+    setMobileMenuOpen(false)
+  }
 
   const handleImportFileToCalc = (fileData) => {
     if (!fileData?.contentBase64) return
     const file = base64ToFile(fileData.contentBase64, fileData.fileName)
     setExternalCalcFile({ file, ts: Date.now() })
     setGlobalBanner(null)
-    setActiveTab('calc')
+    navigateTab('calc')
   }
 
   const handleSendTo3mf = (svg, name) => {
     setSharedSvg(svg)
     if (name) setSharedName(name)
-    setActiveTab('svg3mf')
+    navigateTab('svg3mf')
   }
 
   const handleSendToKeychain = (svg, name) => {
     setSharedSvg(svg)
     if (name) setSharedName(name)
-    setActiveTab('keychain')
+    navigateTab('keychain')
   }
 
   const handleCalculateCost = (data) => {
     setCalcInitialData(data)
-    setActiveTab('calc')
+    navigateTab('calc')
   }
 
   return (
     <div className="tm-shell">
-      <aside className="tm-sidebar">
+      {/* Barra superior visível apenas em telas mobile */}
+      <header className="tm-mobile-topbar">
+        <button
+          type="button"
+          className="tm-mobile-menu-btn"
+          aria-label="Abrir menu"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+        >
+          {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+        </button>
+        <div className="tm-mobile-brand">
+          <img
+            src="./assets/makerops-icon.png"
+            alt="MakerOps"
+            style={{ width: 28, height: 28, borderRadius: 7, background: '#fff', padding: 1 }}
+          />
+          <strong>MakerOps</strong>
+        </div>
+        {dbClient.isRemoteLan && (
+          <span className="tm-pill ok" style={{ fontSize: 11 }}>
+            Wi-Fi LAN
+          </span>
+        )}
+      </header>
+
+      {mobileMenuOpen && (
+        <div className="tm-mobile-backdrop" onClick={() => setMobileMenuOpen(false)} />
+      )}
+
+      <aside className={`tm-sidebar ${mobileMenuOpen ? 'open' : ''}`}>
         <div className="tm-brand">
-          <img className="tm-brand-mark" src="./assets/makerops-icon.png" alt="MakerOps" style={{ width: 40, height: 40, borderRadius: 10, objectFit: "cover", background: "#fff", padding: 2 }} />
+          <img
+            className="tm-brand-mark"
+            src="./assets/makerops-icon.png"
+            alt="MakerOps"
+            style={{ width: 40, height: 40, borderRadius: 10, objectFit: 'cover', background: '#fff', padding: 2 }}
+          />
           <div>
             <strong>MakerOps</strong>
             <span>Estoque • Custos • Lab 3D</span>
@@ -161,7 +220,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     className={`tm-nav-item ${activeTab === item.id ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => navigateTab(item.id)}
                   >
                     <Icon size={17} />
                     <span>{item.label}</span>
@@ -176,14 +235,16 @@ export default function App() {
         </nav>
 
         <div className="tm-sidebar-footer">
-          <div className="tm-kwh-chip" onClick={() => setActiveTab('energy')}>
+          <div className="tm-kwh-chip" onClick={() => navigateTab('energy')}>
             <Zap size={14} />
             <span>
               kW/h:{' '}
               <strong>R$ {Number(energySettings?.calculated_kwh_price || 0.95).toFixed(4)}</strong>
             </span>
           </div>
-          <small>MakerOps • v1.0.0</small>
+          <small>
+            MakerOps • v1.0.0{dbClient.isRemoteLan ? ' • LAN' : ''}
+          </small>
         </div>
       </aside>
 
@@ -213,23 +274,30 @@ export default function App() {
         )}
 
         {activeTab === 'dashboard' && (
-          <DashboardPage onNavigate={setActiveTab} refreshSignal={refreshSignal} />
+          <DashboardPage onNavigate={navigateTab} refreshSignal={refreshSignal} />
         )}
+
         {activeTab === 'energy' && <EnergyPage onEnergyUpdated={reloadSharedDb} />}
+
         {activeTab === 'filaments' && <FilamentsPage onChanged={reloadSharedDb} />}
+
         {activeTab === 'inventory' && <InventoryPage onChanged={reloadSharedDb} />}
-        {activeTab === 'jobs' && (
-          <PrintJobsPage onNavigate={setActiveTab} onChanged={reloadSharedDb} />
-        )}
+
+        {activeTab === 'jobs' && <PrintJobsPage onChanged={reloadSharedDb} />}
+
         {activeTab === 'bambu' && (
           <BambuPage
-            filaments={filaments}
             printerStatus={printerStatus}
             detectedFiles={detectedFiles}
-            onImportFileToCalc={handleImportFileToCalc}
-            onSettingsChanged={reloadSharedDb}
+            onImportToCalc={handleImportFileToCalc}
+            onDataChanged={reloadSharedDb}
           />
         )}
+
+        {activeTab === 'mobile' && <MobileAccessPage />}
+
+        {activeTab === 'about' && <AboutPage />}
+
         {activeTab === 'calc' && (
           <div className="tm-lab-host">
             <Calculadora3DPage
@@ -243,10 +311,11 @@ export default function App() {
                 await dbClient.createPrintJob(payload)
                 await reloadSharedDb()
               }}
-              onNavigateToJobs={() => setActiveTab('jobs')}
+              onNavigateToJobs={() => navigateTab('jobs')}
             />
           </div>
         )}
+
         {activeTab === 'vectorizer' && (
           <div className="tm-lab-host">
             <LabVectorizer
@@ -255,15 +324,17 @@ export default function App() {
             />
           </div>
         )}
+
         {activeTab === 'svg3mf' && (
           <div className="tm-lab-host">
             <LabSvg3MF
-              inputSvg={sharedSvg}
+              initialSvg={sharedSvg}
               initialName={sharedName}
               onCalculateCost={handleCalculateCost}
             />
           </div>
         )}
+
         {activeTab === 'keychain' && (
           <div className="tm-lab-host">
             <LabKeychain

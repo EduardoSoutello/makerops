@@ -192,3 +192,62 @@ test('Impressão 3D: baixa e estorno automático de insumos do Estoque Geral', a
 
   fs.rmSync(tmpFile, { force: true })
 })
+
+test('Servidor LAN + QR Code: autentica por token, executa RPC no SQLite e gera QR Code PNG', async () => {
+  const { LanServer } = require('../electron/lanServer.cjs')
+  const tmpFile = path.join(os.tmpdir(), `makerops-test-lan-${Date.now()}.sqlite`)
+  const wasmFile = path.resolve('node_modules/sql.js/dist/sql-wasm.wasm')
+  const db = new TentakDatabase(tmpFile, wasmFile)
+  await db.init()
+
+  const srv = new LanServer({
+    distDir: path.resolve('dist'),
+    getDb: () => db
+  })
+
+  const status = await srv.start(3947)
+  assert.equal(status.running, true)
+  assert.ok(status.qrDataUrl.startsWith('data:image/png;base64,'))
+
+  const base = `http://127.0.0.1:${status.port}`
+  const healthRes = await fetch(`${base}/api/health`)
+  assert.equal(healthRes.status, 200)
+
+  const unauthRes = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method: 'listInventory', args: [] })
+  })
+  assert.equal(unauthRes.status, 401)
+
+  const createRes = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-makerops-token': status.token
+    },
+    body: JSON.stringify({
+      method: 'createInventory',
+      args: [{ name: 'Imã Neodímio 8x3mm', category: 'Eletrônica / Ímãs', unit: 'un', quantity: 20, unit_cost: 0.8 }]
+    })
+  })
+  const createdJson = await createRes.json()
+  assert.equal(createRes.status, 200)
+  assert.equal(createdJson.ok, true)
+  assert.equal(createdJson.data.name, 'Imã Neodímio 8x3mm')
+
+  const listRes = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-makerops-token': status.token
+    },
+    body: JSON.stringify({ method: 'listInventory', args: [] })
+  })
+  const listJson = await listRes.json()
+  assert.equal(listJson.data.length, 1)
+  assert.equal(listJson.data[0].quantity, 20)
+
+  await srv.stop()
+  fs.rmSync(tmpFile, { force: true })
+})

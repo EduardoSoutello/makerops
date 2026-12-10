@@ -3,10 +3,12 @@ const path = require('path')
 const fs = require('fs')
 const { TentakDatabase } = require('./database.cjs')
 const { BambuService } = require('./bambuService.cjs')
+const { LanServer } = require('./lanServer.cjs')
 
 let mainWindow = null
 let db = null
 let bambu = null
+let lanServer = null
 
 function resolveWasmPath() {
   const unpacked = path.join(
@@ -51,6 +53,20 @@ async function initDatabase() {
 
   bambu = new BambuService(path.dirname(dbPath))
   const cfg = db.getBambuSettings()
+  lanServer = new LanServer({
+    distDir: path.join(__dirname, '..', 'dist'),
+    getDb: () => db,
+    getBambu: () => bambu,
+    onDataChanged: (method) => {
+      sendToRenderer('lan:dataChanged', { method, at: Date.now() })
+    }
+  })
+  try {
+    await lanServer.start(3847)
+  } catch (err) {
+    console.warn('Servidor LAN não iniciado automaticamente:', err?.message)
+  }
+
   if (cfg) {
     if (!cfg.studio_exe_path) {
       const detected = bambu.detectBambuStudioExe()
@@ -283,6 +299,9 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  if (lanServer) {
+    lanServer.stop().catch(() => {})
+  }
   if (bambu) {
     bambu.stopWatchFolder()
     bambu.disconnectPrinter()

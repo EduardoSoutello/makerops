@@ -28,6 +28,17 @@ contextBridge.exposeInMainWorld('tentakDB', {
   listInventoryMovements: (itemId) => ipcRenderer.invoke('db:listInventoryMovements', itemId),
   deleteInventory: (id) => ipcRenderer.invoke('db:deleteInventory', id),
 
+  lanGetStatus: () => ipcRenderer.invoke('lan:getStatus'),
+  lanStart: () => ipcRenderer.invoke('lan:start'),
+  lanStop: () => ipcRenderer.invoke('lan:stop'),
+  lanSelectIp: (ip) => ipcRenderer.invoke('lan:selectIp', ip),
+  lanRegenerateToken: () => ipcRenderer.invoke('lan:regenerateToken'),
+  onLanDataChanged: (cb) => {
+    const handler = (_, data) => cb(data)
+    ipcRenderer.on('lan:dataChanged', handler)
+    return () => ipcRenderer.removeListener('lan:dataChanged', handler)
+  },
+
   listPrintJobs: () => ipcRenderer.invoke('db:listPrintJobs'),
   createPrintJob: (data) => ipcRenderer.invoke('db:createPrintJob', data),
   updatePrintJobStatus: (id, status) => ipcRenderer.invoke('db:updatePrintJobStatus', id, status),

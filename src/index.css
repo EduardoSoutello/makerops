@@ -1053,3 +1053,89 @@ body,
 }
 
 .seg-supplies, .dot-supplies { background: linear-gradient(90deg, #10b981, #34d399); }
+
+/* ==================== RESPONSIVIDADE MOBILE (ACESSO VIA QR CODE LAN) ==================== */
+.tm-mobile-topbar {
+  display: none;
+}
+.tm-mobile-backdrop {
+  display: none;
+}
+@media (max-width: 900px) {
+  .tm-shell {
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .tm-mobile-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #10121b;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+  .tm-mobile-menu-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #fff;
+    border-radius: 8px;
+    width: 38px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tm-mobile-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+  }
+  .tm-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    z-index: 45;
+  }
+  .tm-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 270px;
+    max-width: 82vw;
+    z-index: 50;
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
+    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+  .tm-sidebar.open {
+    transform: translateX(0);
+  }
+  .tm-main {
+    padding: 14px !important;
+    width: 100%;
+    overflow-x: hidden;
+  }
+  .tm-page-header {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 12px;
+  }
+  .tm-form-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .tm-modal {
+    width: 94vw !important;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+}
