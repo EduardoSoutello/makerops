@@ -182,6 +182,36 @@ export default function App() {
     navigateTab('calc')
   }
 
+  if (dbClient.isWebMode && !authReady) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#0b0c12',
+          color: '#e5e7eb',
+          fontSize: 15
+        }}
+      >
+        Conectando ao MakerOps Cloud...
+      </div>
+    )
+  }
+
+  if (dbClient.isWebMode && !cloudUser && !webPreviewBypass) {
+    return (
+      <CloudAuthView
+        mode="web-gate"
+        user={null}
+        storageMode={dbClient.getStorageMode()}
+        onAuthChanged={() => reloadSharedDb()}
+        onSkipPreview={() => setWebPreviewBypass(true)}
+      />
+    )
+  }
+
   return (
     <div className="tm-shell">
       {/* Barra superior visível apenas em telas mobile */}
@@ -266,14 +296,15 @@ export default function App() {
               <strong>R$ {Number(energySettings?.calculated_kwh_price || 0.95).toFixed(4)}</strong>
             </span>
           </div>
-          {isFirebaseConfigured() && (dbClient.isElectron || cloudUser) && (
+          {isFirebaseConfigured() && (dbClient.isElectron || dbClient.isWebMode) && (
             <button
               type="button"
               className="tm-btn tm-btn-sm tm-btn-secondary"
               style={{ width: '100%', justifyContent: 'center', marginTop: 8, marginBottom: 6 }}
               onClick={() => {
                 if (dbClient.isElectron) setCloudModalOpen(true)
-                else logoutFirebase()
+                else if (cloudUser) logoutFirebase()
+                else setWebPreviewBypass(false)
               }}
             >
               {dbClient.isElectron ? (
@@ -281,9 +312,13 @@ export default function App() {
                   <Cloud size={14} />{' '}
                   {dbClient.getStorageMode() === 'firebase' ? 'Nuvem Firebase' : 'Nuvem (SQLite Local)'}
                 </>
-              ) : (
+              ) : cloudUser ? (
                 <>
                   <LogOut size={14} /> Sair ({cloudUser?.email?.split('@')[0]})
+                </>
+              ) : (
+                <>
+                  <Cloud size={14} /> Entrar na Nuvem
                 </>
               )}
             </button>
