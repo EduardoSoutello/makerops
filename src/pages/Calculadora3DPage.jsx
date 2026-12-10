@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { parse3mfFile } from '../utils/parse3mf'
 import Viewer3D from '../components/Viewer3D'
 
-export default function Calculadora3DPage({ initialData, externalFile = null, isEmbeddedInLab = false, dbEnergy = null, dbFilaments = [], dbInventory = [], onSaveJobToDb = null, onNavigateToJobs = null }) {
+export default function Calculadora3DPage({ initialData, externalFile = null, isEmbeddedInLab = false, dbEnergy = null, dbFilaments = [], dbInventory = [], amsLinks = [], onSaveJobToDb = null, onNavigateToJobs = null }) {
   // ── Modo Embed & Roteamento ──────────────────────────────────────
   const isEmbed = useMemo(() => {
     const params = new URLSearchParams(window.location.search)
@@ -332,7 +332,26 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
       console.log('3MF Parse Result:', result)
       if (result.success) {
         if (result.filaments && result.filaments.length > 0) {
-          setFilaments(result.filaments)
+          const mappedFilaments = result.filaments.map((rf, idx) => {
+            const slotIndex = Number.isFinite(Number(rf.id)) && Number(rf.id) > 0 ? Number(rf.id) - 1 : idx
+            const amsUnit = Math.floor(slotIndex / 4)
+            const amsTray = slotIndex % 4
+            const slotKey = `${amsUnit}-${amsTray}`
+            const link = (amsLinks || []).find((l) => String(l.slot_key) === slotKey && l.filament_id)
+            const stockFil = link
+              ? (dbFilaments || []).find((df) => String(df.id) === String(link.filament_id))
+              : null
+            if (stockFil) {
+              return {
+                ...rf,
+                dbFilamentId: stockFil.id,
+                name: `${stockFil.name} (${stockFil.material}) [AMS ${amsUnit + 1} • Slot ${amsTray + 1}]`,
+                pricePerKg: Number(stockFil.price_per_kg) || rf.pricePerKg || 85
+              }
+            }
+            return rf
+          })
+          setFilaments(mappedFilaments)
         }
         if (result.hours !== undefined) setHours(result.hours)
         if (result.minutes !== undefined) setMinutes(result.minutes)

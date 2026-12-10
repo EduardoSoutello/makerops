@@ -9,7 +9,8 @@ import {
   RefreshCw,
   CheckCircle2,
   Thermometer,
-  Layers
+  Layers,
+  MinusCircle
 } from 'lucide-react'
 import { dbClient } from '../services/dbClient'
 
@@ -36,6 +37,7 @@ export default function BambuPage({
   const [hasAccessCode, setHasAccessCode] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
+  const [quickDeductGrams, setQuickDeductGrams] = useState({})
 
   const loadAll = async () => {
     const [cfg, files, links] = await Promise.all([
@@ -63,7 +65,7 @@ export default function BambuPage({
 
   useEffect(() => {
     loadAll()
-  }, [detectedFiles.length])
+  }, [detectedFiles.length, filaments.length])
 
   const notify = (msg) => {
     setErrorMsg('')
@@ -134,8 +136,40 @@ export default function BambuPage({
   }
 
   const handleLinkAms = async (slotKey, filamentId) => {
-    const updated = await dbClient.bambuSetAmsLink(slotKey, filamentId ? Number(filamentId) : null)
-    setAmsLinks(updated || [])
+    try {
+      setErrorMsg('')
+      const cleanId = filamentId && String(filamentId).trim() !== '' ? String(filamentId) : null
+      const updated = await dbClient.bambuSetAmsLink(slotKey, cleanId)
+      setAmsLinks(updated || [])
+      if (onSettingsChanged) onSettingsChanged()
+      notify(cleanId ? 'Bobina vinculada ao slot do AMS!' : 'Vínculo do slot removido.')
+    } catch (err) {
+      setErrorMsg(err?.message || 'Não foi possível salvar o vínculo do slot do AMS.')
+    }
+  }
+
+  const handleQuickDeductSlot = async (tray, linkedFilament) => {
+    const raw = quickDeductGrams[tray.slotKey]
+    const grams = Number(String(raw || '').replace(',', '.'))
+    if (!Number.isFinite(grams) || grams <= 0) {
+      setErrorMsg('Informe uma quantidade válida em gramas para dar baixa.')
+      return
+    }
+    try {
+      setErrorMsg('')
+      await dbClient.adjustFilamentWeight(
+        linkedFilament.id,
+        -grams,
+        'uso_impressao',
+        `Consumo AMS (${tray.label})${printerStatus?.jobName ? ` — ${printerStatus.jobName}` : ''}`
+      )
+      setQuickDeductGrams((prev) => ({ ...prev, [tray.slotKey]: '' }))
+      await loadAll()
+      if (onSettingsChanged) onSettingsChanged()
+      notify(`Baixa de ${grams.toFixed(1)} g aplicada em "${linkedFilament.name}" (${tray.label})!`)
+    } catch (err) {
+      setErrorMsg(err?.message || 'Não foi possível registrar a baixa do filamento.')
+    }
   }
 
   const isConnected = Boolean(printerStatus?.connected)
@@ -401,30 +435,61 @@ export default function BambuPage({
                 </strong>
               </div>
             </div>
+          </div>
+        )}
 
-            {/* Slots do AMS */}
-            <div className="tm-card-header" style={{ marginTop: 14 }}>
-              <h2>Slots do AMS (Vinculação com Estoque de Filamentos)</h2>
-              <span className="tm-badge">{printerStatus.amsTrays?.length || 0} slot(s)</span>
-            </div>
-
-            {!printerStatus.amsTrays || printerStatus.amsTrays.length === 0 ? (
-              <p className="tm-empty">
-                Aguardando telemetria do AMS (ou impressora sem AMS conectado).
+        {/* Slots do AMS (sempre disponível para vincular ao estoque, mesmo offline) */}
+        {(() => {
+          const liveTrays = Array.isArray(printerStatus?.amsTrays) ? printerStatus.amsTrays : []
+          const defaultTrays = [0, 1, 2, 3].map((trayId) => ({
+            slotKey: `0-${trayId}`,
+            amsId: 0,
+            trayId,
+            label: `AMS 1 • Slot ${trayId + 1}`,
+            material: 'Aguardando impressora',
+            subBrand: '',
+            colorHex: '#6b7280',
+            remainPercent: null,
+            isFallback: true
+          }))
+          const traysToRender = liveTrays.length > 0 ? liveTrays : defaultTrays
+          return (
+            <div style={{ marginTop: 18 }}>
+              <div className="tm-card-header">
+                <h2>Slots do AMS (Vinculação com Estoque de Filamentos)</h2>
+                <span className="tm-badge">
+                  {liveTrays.length > 0
+                    ? `${liveTrays.length} slot(s) ao vivo`
+                    : '4 slots padrão (AMS 1)'}
+                </span>
+              </div>
+              <p className="tm-subtitle" style={{ marginTop: 0, marginBottom: 12 }}>
+                Escolha qual bobina do seu estoque está em cada slot do AMS. Ao importar arquivos <code>.3mf</code> na Calculadora 3D ou concluir impressões na Bambu Lab, o MakerOps vincula e desconta automaticamente da bobina certa.
               </p>
-            ) : (
+
               <div className="tm-spool-grid">
-                {printerStatus.amsTrays.map((tray) => {
-                  const linked = amsLinks.find((l) => l.slot_key === tray.slotKey)
+                {traysToRender.map((tray) => {
+                  const linked = amsLinks.find((l) => String(l.slot_key) === String(tray.slotKey))
+                  const linkedFilament = linked?.filament_id
+                    ? filaments.find((f) => String(f.id) === String(linked.filament_id))
+                    : null
+                  const displayColor =
+                    !tray.isFallback && tray.colorHex && tray.colorHex !== '#6b7280'
+                      ? tray.colorHex
+                      : linkedFilament?.color_hex || tray.colorHex || '#6b7280'
                   return (
                     <div key={tray.slotKey} className="tm-spool-card">
                       <div className="tm-spool-top">
                         <div className="tm-spool-title">
-                          <span className="tm-color-swatch" style={{ background: tray.colorHex }} />
+                          <span className="tm-color-swatch" style={{ background: displayColor }} />
                           <div>
                             <h3>{tray.label}</h3>
                             <small>
-                              {tray.material} {tray.subBrand ? `• ${tray.subBrand}` : ''}
+                              {!tray.isFallback
+                                ? `${tray.material}${tray.subBrand ? ` • ${tray.subBrand}` : ''}`
+                                : linkedFilament
+                                  ? `${linkedFilament.material} • ${linkedFilament.brand || 'Estoque'}`
+                                  : 'Sem telemetria ao vivo'}
                             </small>
                           </div>
                         </div>
@@ -436,29 +501,56 @@ export default function BambuPage({
                       <div className="tm-field">
                         <label>Bobina vinculada no MakerOps</label>
                         <select
-                          value={linked?.filament_id || ''}
+                          value={linked?.filament_id != null ? String(linked.filament_id) : ''}
                           onChange={(e) => handleLinkAms(tray.slotKey, e.target.value)}
                         >
                           <option value="">-- Não vinculado --</option>
                           {filaments.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.name} ({f.material}) — {Number(f.remaining_weight_g).toFixed(0)}g
+                            <option key={f.id} value={String(f.id)}>
+                              {f.name} ({f.material}) — {Number(f.remaining_weight_g || 0).toFixed(0)}g
                             </option>
                           ))}
                         </select>
                       </div>
-                      {linked?.filament_id && (
-                        <small className="tm-text-green" style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                          <CheckCircle2 size={13} /> Sincronizado com o estoque
-                        </small>
+
+                      {linkedFilament && (
+                        <>
+                          <small className="tm-text-green" style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                            <CheckCircle2 size={13} /> Estoque atual: {Number(linkedFilament.remaining_weight_g || 0).toFixed(1)} g
+                          </small>
+                          <div style={{ display: 'flex', gap: 6, marginTop: 8, alignItems: 'center' }}>
+                            <input
+                              type="number"
+                              min="0.1"
+                              step="0.1"
+                              placeholder="Baixa rápida (g)"
+                              style={{ flex: 1, minWidth: 0 }}
+                              value={quickDeductGrams[tray.slotKey] || ''}
+                              onChange={(e) =>
+                                setQuickDeductGrams((prev) => ({
+                                  ...prev,
+                                  [tray.slotKey]: e.target.value
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="tm-btn tm-btn-sm tm-btn-secondary"
+                              onClick={() => handleQuickDeductSlot(tray, linkedFilament)}
+                              title="Descontar gramas impressos desta bobina"
+                            >
+                              <MinusCircle size={13} /> Baixar
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
                   )
                 })}
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )
+        })()}
       </div>
     </div>
   )

@@ -599,6 +599,51 @@ export const firestoreClient = {
     return { deleted: true }
   },
 
+  // ==================== AMS SLOT LINKS ====================
+  async listAmsSlotLinks(uid) {
+    const { db } = requireDbAndUid(uid)
+    const [linksSnap, filaments] = await Promise.all([
+      getDocs(userCol(db, uid, 'ams_slot_links')),
+      this.listFilaments(uid, true)
+    ])
+    const filMap = new Map(filaments.map((f) => [String(f.id), f]))
+    return linksSnap.docs.map((d) => {
+      const data = d.data() || {}
+      const slotKey = String(data.slot_key || d.id)
+      const filamentId = data.filament_id != null && data.filament_id !== '' ? String(data.filament_id) : null
+      const fil = filamentId ? filMap.get(filamentId) : null
+      return {
+        slot_key: slotKey,
+        filament_id: filamentId,
+        filament_name: fil?.name || null,
+        material: fil?.material || null,
+        remaining_weight_g: fil ? Number(fil.remaining_weight_g || 0) : null,
+        color_hex: fil?.color_hex || null,
+        updated_at: data.updated_at || null
+      }
+    })
+  },
+
+  async setAmsSlotLink(uid, slotKey, filamentId) {
+    const { db } = requireDbAndUid(uid)
+    const key = String(slotKey)
+    const ref = userDoc(db, uid, 'ams_slot_links', key)
+    if (filamentId === null || filamentId === undefined || String(filamentId).trim() === '') {
+      await deleteDoc(ref)
+    } else {
+      await setDoc(
+        ref,
+        {
+          slot_key: key,
+          filament_id: String(filamentId),
+          updated_at: nowIso()
+        },
+        { merge: true }
+      )
+    }
+    return this.listAmsSlotLinks(uid)
+  },
+
   // ==================== DASHBOARD & BACKUP ====================
   async getDashboard(uid) {
     const [energy, filaments, items, jobs] = await Promise.all([

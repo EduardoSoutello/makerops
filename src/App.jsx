@@ -79,6 +79,7 @@ export default function App() {
   const [energySettings, setEnergySettings] = useState(null)
   const [filaments, setFilaments] = useState([])
   const [inventoryItems, setInventoryItems] = useState([])
+  const [amsLinks, setAmsLinks] = useState([])
   const [sharedSvg, setSharedSvg] = useState('')
   const [sharedName, setSharedName] = useState('')
   const [calcInitialData, setCalcInitialData] = useState(null)
@@ -92,15 +93,17 @@ export default function App() {
   const [webPreviewBypass, setWebPreviewBypass] = useState(false)
 
   const reloadSharedDb = async () => {
-    const [energy, fils, invs, pStatus] = await Promise.all([
+    const [energy, fils, invs, pStatus, links] = await Promise.all([
       dbClient.getEnergy(),
       dbClient.listFilaments(false),
       dbClient.listInventory(),
-      dbClient.bambuGetPrinterStatus()
+      dbClient.bambuGetPrinterStatus(),
+      dbClient.bambuListAmsLinks()
     ])
     setEnergySettings(energy)
     setFilaments(fils || [])
     setInventoryItems(invs || [])
+    setAmsLinks(links || [])
     if (pStatus) setPrinterStatus(pStatus)
     setRefreshSignal((s) => s + 1)
   }
@@ -138,13 +141,61 @@ export default function App() {
       setPrinterStatus(status)
     })
 
-    const unsubFinished = dbClient.onBambuPrintFinished(({ status, autoDeductedJob }) => {
-      reloadSharedDb()
+    const unsubFinished = dbClient.onBambuPrintFinished(async ({ status, autoDeductEnabled }) => {
+      let bannerText = `Impressão "${status?.jobName || '3D'}" concluída na Bambu Lab!`
+      let needsManualAmsDeduct = false
+
+      if (autoDeductEnabled) {
+        try {
+          const jobs = (await dbClient.listPrintJobs()) || []
+          const jobNameLower = String(status?.jobName || '').toLowerCase()
+          const match =
+            jobs.find(
+              (j) =>
+                !j.filament_deducted &&
+                (j.status === 'imprimindo' || j.status === 'fila') &&
+                jobNameLower &&
+                (jobNameLower.includes(String(j.title || '').toLowerCase()) ||
+                  String(j.file_name || '').toLowerCase().includes(jobNameLower))
+            ) ||
+            jobs.find((j) => !j.filament_deducted && j.status === 'imprimindo')
+
+          if (match) {
+            await dbClient.updatePrintJobStatus(match.id, 'concluido')
+            await dbClient.deductPrintJobFilaments(match.id)
+            bannerText = `Impressão concluída na Bambu Lab! Baixa automática aplicada em "${match.title}".`
+          } else {
+            const estimates = Array.isArray(status?.amsUsageEstimate) ? status.amsUsageEstimate : []
+            const links = (await dbClient.bambuListAmsLinks()) || []
+            const deductedSlots = []
+            for (const est of estimates) {
+              const link = links.find((l) => String(l.slot_key) === String(est.slotKey) && l.filament_id)
+              if (link && est.grams > 0) {
+                await dbClient.adjustFilamentWeight(
+                  link.filament_id,
+                  -est.grams,
+                  'uso_impressao',
+                  `Baixa automática AMS (${est.label}) — ${status?.jobName || 'Impressão 3D'}`
+                )
+                deductedSlots.push(`${est.label}: -${est.grams}g`)
+              }
+            }
+            if (deductedSlots.length > 0) {
+              bannerText = `Impressão concluída na Bambu Lab! Baixa automática via AMS: ${deductedSlots.join(', ')}.`
+            } else {
+              needsManualAmsDeduct = true
+            }
+          }
+        } catch (err) {
+          console.error('Erro ao aplicar baixa automática:', err)
+          needsManualAmsDeduct = true
+        }
+      }
+
+      await reloadSharedDb()
       setGlobalBanner({
-        type: 'finish',
-        text: autoDeductedJob
-          ? `Impressão concluída na Bambu Lab! Baixa automática aplicada em "${autoDeductedJob.title}".`
-          : `Impressão "${status?.jobName || '3D'}" concluída na Bambu Lab!`
+        type: needsManualAmsDeduct ? 'finish-ams' : 'finish',
+        text: bannerText
       })
     })
 
@@ -371,6 +422,18 @@ export default function App() {
                   Abrir na Calculadora 3D
                 </button>
               )}
+              {globalBanner.type === 'finish-ams' && (
+                <button
+                  type="button"
+                  className="tm-btn tm-btn-sm tm-btn-primary"
+                  onClick={() => {
+                    navigateTab('bambu')
+                    setGlobalBanner(null)
+                  }}
+                >
+                  Registrar consumo no AMS
+                </button>
+              )}
               <button
                 type="button"
                 className="tm-btn tm-btn-sm tm-btn-secondary"
@@ -396,10 +459,11 @@ export default function App() {
 
         {activeTab === 'bambu' && (
           <BambuPage
+            filaments={filaments}
             printerStatus={printerStatus}
             detectedFiles={detectedFiles}
-            onImportToCalc={handleImportFileToCalc}
-            onDataChanged={reloadSharedDb}
+            onImportFileToCalc={handleImportFileToCalc}
+            onSettingsChanged={reloadSharedDb}
           />
         )}
 
@@ -416,6 +480,7 @@ export default function App() {
               dbEnergy={energySettings}
               dbFilaments={filaments}
               dbInventory={inventoryItems}
+              amsLinks={amsLinks}
               onSaveJobToDb={async (payload) => {
                 await dbClient.createPrintJob(payload)
                 await reloadSharedDb()

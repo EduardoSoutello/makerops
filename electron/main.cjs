@@ -231,30 +231,9 @@ function startBambuMqtt(cfg) {
     },
     onPrintFinished: (status) => {
       const currentCfg = db.getBambuSettings()
-      let autoDeductedJob = null
-      if (currentCfg && currentCfg.auto_deduct_on_finish) {
-        // Procura impressão ativa (imprimindo ou fila) com nome compatível ou a mais recente ainda não baixada
-        const jobs = db.listPrintJobs()
-        const jobNameLower = String(status.jobName || '').toLowerCase()
-        const match =
-          jobs.find(
-            (j) =>
-              !j.filament_deducted &&
-              (j.status === 'imprimindo' || j.status === 'fila') &&
-              jobNameLower &&
-              (jobNameLower.includes(String(j.title || '').toLowerCase()) ||
-                String(j.file_name || '').toLowerCase().includes(jobNameLower))
-          ) ||
-          jobs.find((j) => !j.filament_deducted && j.status === 'imprimindo')
-
-        if (match) {
-          db.updatePrintJobStatus(match.id, 'concluido')
-          autoDeductedJob = db.deductPrintJobFilaments(match.id)
-        }
-      }
       sendToRenderer('bambu:printFinished', {
         status,
-        autoDeductedJob
+        autoDeductEnabled: Boolean(currentCfg && currentCfg.auto_deduct_on_finish)
       })
     }
   })

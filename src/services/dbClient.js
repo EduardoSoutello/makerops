@@ -431,18 +431,18 @@ export const dbClient = {
       : isRemoteLan
         ? callLanRpc('bambuGetPrinterStatus', [], null)
         : Promise.resolve(null),
-  bambuListAmsLinks: () =>
-    isElectron
-      ? window.tentakDB.bambuListAmsLinks()
-      : isRemoteLan
-        ? callLanRpc('bambuListAmsLinks', [], [])
-        : Promise.resolve([]),
-  bambuSetAmsLink: (slotKey, filamentId) =>
-    isElectron
-      ? window.tentakDB.bambuSetAmsLink(slotKey, filamentId)
-      : isRemoteLan
-        ? callLanRpc('bambuSetAmsLink', [slotKey, filamentId], [])
-        : Promise.resolve([]),
+  bambuListAmsLinks: () => {
+    if (useFirestore()) return firestoreClient.listAmsSlotLinks(getWorkspaceUid())
+    if (isElectron) return window.tentakDB.bambuListAmsLinks()
+    if (isRemoteLan) return callLanRpc('bambuListAmsLinks', [], [])
+    return Promise.resolve([])
+  },
+  bambuSetAmsLink: (slotKey, filamentId) => {
+    if (useFirestore()) return firestoreClient.setAmsSlotLink(getWorkspaceUid(), slotKey, filamentId)
+    if (isElectron) return window.tentakDB.bambuSetAmsLink(slotKey, filamentId)
+    if (isRemoteLan) return callLanRpc('bambuSetAmsLink', [slotKey, filamentId], [])
+    return Promise.resolve([])
+  },
 
   onBambuFileDetected: (cb) => (isElectron ? window.tentakDB.onBambuFileDetected(cb) : () => {}),
   onBambuPrinterStatus: (cb) => (isElectron ? window.tentakDB.onBambuPrinterStatus(cb) : () => {}),

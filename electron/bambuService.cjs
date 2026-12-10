@@ -17,6 +17,7 @@ class BambuService {
 
     this.mqttClient = null
     this.lastState = null
+    this.printStartTrays = null
     this.printerStatus = {
       connected: false,
       connecting: false,
@@ -392,11 +393,45 @@ class BambuService {
           updatedAt: new Date().toLocaleTimeString('pt-BR')
         }
 
+        if (prevState !== 'RUNNING' && nextState === 'RUNNING') {
+          this.printStartTrays = (amsTrays || []).map((t) => ({
+            slotKey: t.slotKey,
+            label: t.label,
+            remainPercent: t.remainPercent,
+            weightGrams: Number(t.weightGrams || 1000)
+          }))
+        }
+
         this.lastState = nextState
         if (onStatus) onStatus(this.printerStatus)
 
         if (prevState === 'RUNNING' && nextState === 'FINISH' && onPrintFinished) {
-          onPrintFinished(this.printerStatus)
+          const amsUsageEstimate = []
+          if (Array.isArray(this.printStartTrays)) {
+            for (const endTray of amsTrays || []) {
+              const startTray = this.printStartTrays.find((st) => st.slotKey === endTray.slotKey)
+              if (
+                startTray &&
+                startTray.remainPercent !== null &&
+                endTray.remainPercent !== null &&
+                startTray.remainPercent > endTray.remainPercent
+              ) {
+                const deltaPct = startTray.remainPercent - endTray.remainPercent
+                const spoolWeight = Number(endTray.weightGrams || startTray.weightGrams || 1000)
+                const estimatedGrams = Number(((deltaPct / 100) * spoolWeight).toFixed(1))
+                if (estimatedGrams > 0) {
+                  amsUsageEstimate.push({
+                    slotKey: endTray.slotKey,
+                    label: endTray.label,
+                    deltaPercent: deltaPct,
+                    grams: estimatedGrams
+                  })
+                }
+              }
+            }
+          }
+          this.printStartTrays = null
+          onPrintFinished({ ...this.printerStatus, amsUsageEstimate })
         }
       } catch {
         // ignora frames MQTT não JSON

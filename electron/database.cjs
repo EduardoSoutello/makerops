@@ -896,14 +896,15 @@ class TentakDatabase {
   }
 
   setAmsSlotLink(slotKey, filamentId) {
-    if (!filamentId) {
+    const parsedId = Number(filamentId)
+    if (!filamentId || !Number.isFinite(parsedId) || parsedId <= 0) {
       this._run('DELETE FROM ams_slot_links WHERE slot_key = ?', [String(slotKey)])
     } else {
       this._run(
         `INSERT INTO ams_slot_links (slot_key, filament_id, updated_at)
          VALUES (?, ?, datetime('now', 'localtime'))
          ON CONFLICT(slot_key) DO UPDATE SET filament_id = excluded.filament_id, updated_at = excluded.updated_at`,
-        [String(slotKey), Number(filamentId)]
+        [String(slotKey), parsedId]
       )
     }
     this.persist()
