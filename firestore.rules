@@ -2,10 +2,46 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cada usuário acessa exclusivamente os próprios dados do MakerOps.
-    // Configurações locais da impressora Bambu Lab nunca são enviadas ao Firestore.
-    match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email != null ? request.auth.token.email.lower() : '';
+    }
+
+    function isWorkspaceMember(ownerUid) {
+      return isSignedIn() && (
+        request.auth.uid == ownerUid ||
+        (
+          userEmailLower() != '' &&
+          exists(/databases/$(database)/documents/users/$(ownerUid)) &&
+          get(/databases/$(database)/documents/users/$(ownerUid)).data.memberEmails is list &&
+          userEmailLower() in get(/databases/$(database)/documents/users/$(ownerUid)).data.memberEmails
+        )
+      );
+    }
+
+    // Documento raiz do workspace (controla lista de e-mails convidados)
+    match /users/{ownerUid} {
+      allow read: if isWorkspaceMember(ownerUid);
+      allow create, update, delete: if isSignedIn() && request.auth.uid == ownerUid;
+    }
+
+    // Dados do MakerOps (energia, filamentos, estoque geral, impressões)
+    // Configurações locais da Bambu Lab nunca são enviadas ao Firestore.
+    match /users/{ownerUid}/{document=**} {
+      allow read, write: if isWorkspaceMember(ownerUid);
+    }
+
+    // Índice de convites por e-mail para descoberta automática no login
+    match /shared_access/{memberEmail} {
+      allow read: if isSignedIn() && (
+        userEmailLower() == memberEmail ||
+        (resource != null && resource.data.ownerUid == request.auth.uid)
+      );
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
     }
 
     // Bloqueia qualquer outro acesso por padrão

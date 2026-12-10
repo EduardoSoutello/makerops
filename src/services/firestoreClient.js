@@ -678,31 +678,206 @@ export const firestoreClient = {
     return { canceled: false, filePath: a.download }
   },
 
-  // Migra dados locais (SQLite) para a nuvem — NUNCA inclui bambu_settings / Access Code
-  async migrateLocalSnapshot(uid, { energy, filaments = [], inventory = [], jobs = [] }) {
+  // ==================== EQUIPE / COMPARTILHAMENTO ====================
+  async resolveWorkspace(user) {
+    const db = getFirebaseDb()
+    if (!db || !user?.uid) {
+      return {
+        activeUid: null,
+        ownUid: null,
+        ownerEmail: '',
+        isShared: false,
+        sharedOffer: null
+      }
+    }
+
+    const emailLower = String(user.email || '').trim().toLowerCase()
+    let sharedOffer = null
+
+    if (emailLower) {
+      try {
+        const inviteRef = doc(db, 'shared_access', emailLower)
+        const inviteSnap = await getDoc(inviteRef)
+        if (inviteSnap.exists()) {
+          const data = inviteSnap.data()
+          if (data?.ownerUid && data.ownerUid !== user.uid) {
+            sharedOffer = {
+              ownerUid: String(data.ownerUid),
+              ownerEmail: String(data.ownerEmail || '')
+            }
+          }
+        }
+      } catch {
+        // Sem convite ativo ou sem permissão
+      }
+    }
+
+    return {
+      activeUid: sharedOffer ? sharedOffer.ownerUid : user.uid,
+      ownUid: user.uid,
+      ownerEmail: sharedOffer ? sharedOffer.ownerEmail : String(user.email || ''),
+      isShared: Boolean(sharedOffer),
+      sharedOffer
+    }
+  },
+
+  async getSharingConfig(ownerUid) {
+    const { db } = requireDbAndUid(ownerUid)
+    const ref = doc(db, 'users', String(ownerUid))
+    const snap = await getDoc(ref)
+    if (!snap.exists()) {
+      return { ownerUid: String(ownerUid), ownerEmail: '', memberEmails: [] }
+    }
+    const data = snap.data() || {}
+    return {
+      ownerUid: String(ownerUid),
+      ownerEmail: String(data.ownerEmail || ''),
+      memberEmails: Array.isArray(data.memberEmails) ? data.memberEmails : []
+    }
+  },
+
+  async addWorkspaceMember(ownerUid, ownerEmail, rawEmail) {
+    const { db } = requireDbAndUid(ownerUid)
+    const memberEmail = String(rawEmail || '').trim().toLowerCase()
+    if (!memberEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(memberEmail)) {
+      throw new Error('Informe um e-mail válido.')
+    }
+    const normalizedOwnerEmail = String(ownerEmail || '').trim().toLowerCase()
+    if (memberEmail === normalizedOwnerEmail) {
+      throw new Error('Você já é o proprietário deste espaço.')
+    }
+
+    const rootRef = doc(db, 'users', String(ownerUid))
+    const rootSnap = await getDoc(rootRef)
+    const existing = rootSnap.exists() && Array.isArray(rootSnap.data()?.memberEmails)
+      ? rootSnap.data().memberEmails
+      : []
+    const nextMembers = Array.from(new Set([...existing.map((e) => String(e).toLowerCase()), memberEmail]))
+
+    await setDoc(
+      rootRef,
+      {
+        ownerUid: String(ownerUid),
+        ownerEmail: normalizedOwnerEmail,
+        memberEmails: nextMembers,
+        updated_at: nowIso()
+      },
+      { merge: true }
+    )
+
+    await setDoc(
+      doc(db, 'shared_access', memberEmail),
+      {
+        ownerUid: String(ownerUid),
+        ownerEmail: normalizedOwnerEmail,
+        memberEmail,
+        updated_at: nowIso()
+      },
+      { merge: true }
+    )
+
+    return { ownerUid: String(ownerUid), ownerEmail: normalizedOwnerEmail, memberEmails: nextMembers }
+  },
+
+  async removeWorkspaceMember(ownerUid, rawEmail) {
+    const { db } = requireDbAndUid(ownerUid)
+    const memberEmail = String(rawEmail || '').trim().toLowerCase()
+    const rootRef = doc(db, 'users', String(ownerUid))
+    const rootSnap = await getDoc(rootRef)
+    const existing = rootSnap.exists() && Array.isArray(rootSnap.data()?.memberEmails)
+      ? rootSnap.data().memberEmails
+      : []
+    const nextMembers = existing.map((e) => String(e).toLowerCase()).filter((e) => e !== memberEmail)
+
+    await setDoc(
+      rootRef,
+      {
+        memberEmails: nextMembers,
+        updated_at: nowIso()
+      },
+      { merge: true }
+    )
+
+    try {
+      await deleteDoc(doc(db, 'shared_access', memberEmail))
+    } catch {
+      // ignora se já removido
+    }
+
+    return { ownerUid: String(ownerUid), memberEmails: nextMembers }
+  },
+
+  // Migra dados locais (SQLite) ou backup JSON para a nuvem — NUNCA inclui bambu_settings / Access Code
+  async migrateLocalSnapshot(
+    uid,
+    { energy, energyHistory = [], filaments = [], filamentMovements = [], inventory = [], inventoryMovements = [], jobs = [] }
+  ) {
     const { db } = requireDbAndUid(uid)
-    let migrated = { energy: false, filaments: 0, inventory: 0, jobs: 0 }
+    let migrated = { energy: false, filaments: 0, inventory: 0, jobs: 0, movements: 0 }
 
     if (energy) {
       await setDoc(userDoc(db, uid, 'settings', 'energy'), { ...energy, id: 1, updated_at: nowIso() }, { merge: true })
       migrated.energy = true
     }
 
+    for (const h of energyHistory) {
+      const { id: localId, ...rest } = h
+      const docId = localId != null ? `local-${localId}` : `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      await setDoc(userDoc(db, uid, 'energy_history', docId), rest, { merge: true })
+    }
+
     for (const f of filaments) {
       const { id: localId, ...rest } = f
-      await setDoc(userDoc(db, uid, 'filaments', `local-${localId}`), { ...rest, updated_at: nowIso() }, { merge: true })
+      const docId = String(localId || '').startsWith('local-') ? String(localId) : `local-${localId}`
+      await setDoc(userDoc(db, uid, 'filaments', docId), { ...rest, updated_at: nowIso() }, { merge: true })
       migrated.filaments += 1
+    }
+
+    for (const m of filamentMovements) {
+      const { id: localId, filament_id, ...rest } = m
+      const docId = localId != null ? `local-${localId}` : `fmov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const mappedFilamentId =
+        filament_id != null
+          ? String(filament_id).startsWith('local-')
+            ? String(filament_id)
+            : `local-${filament_id}`
+          : null
+      await setDoc(
+        userDoc(db, uid, 'filament_movements', docId),
+        { ...rest, filament_id: mappedFilamentId },
+        { merge: true }
+      )
+      migrated.movements += 1
     }
 
     for (const item of inventory) {
       const { id: localId, ...rest } = item
-      await setDoc(userDoc(db, uid, 'inventory_items', `local-${localId}`), { ...rest, updated_at: nowIso() }, { merge: true })
+      const docId = String(localId || '').startsWith('local-') ? String(localId) : `local-${localId}`
+      await setDoc(userDoc(db, uid, 'inventory_items', docId), { ...rest, updated_at: nowIso() }, { merge: true })
       migrated.inventory += 1
+    }
+
+    for (const m of inventoryMovements) {
+      const { id: localId, inventory_item_id, ...rest } = m
+      const docId = localId != null ? `local-${localId}` : `imov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const mappedItemId =
+        inventory_item_id != null
+          ? String(inventory_item_id).startsWith('local-')
+            ? String(inventory_item_id)
+            : `local-${inventory_item_id}`
+          : null
+      await setDoc(
+        userDoc(db, uid, 'inventory_movements', docId),
+        { ...rest, inventory_item_id: mappedItemId },
+        { merge: true }
+      )
+      migrated.movements += 1
     }
 
     for (const job of jobs) {
       const { id: localId, ...rest } = job
-      await setDoc(userDoc(db, uid, 'print_jobs', `local-${localId}`), { ...rest, updated_at: nowIso() }, { merge: true })
+      const docId = String(localId || '').startsWith('local-') ? String(localId) : `local-${localId}`
+      await setDoc(userDoc(db, uid, 'print_jobs', docId), { ...rest, updated_at: nowIso() }, { merge: true })
       migrated.jobs += 1
     }
 

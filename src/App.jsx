@@ -15,6 +15,7 @@ import {
   Menu,
   X,
   Cloud,
+  Users,
   LogOut
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
@@ -105,9 +106,16 @@ export default function App() {
   }
 
   useEffect(() => {
-    const unsubAuth = subscribeAuth((user) => {
+    const unsubAuth = subscribeAuth(async (user) => {
       dbClient.setCloudUser(user)
       setCloudUser(user)
+      if (user) {
+        try {
+          await dbClient.resolveCloudWorkspace()
+        } catch {
+          // fallback para espaço próprio
+        }
+      }
       setAuthReady(true)
       reloadSharedDb()
     })
@@ -297,36 +305,49 @@ export default function App() {
             </span>
           </div>
           {isFirebaseConfigured() && (dbClient.isElectron || dbClient.isWebMode) && (
-            <button
-              type="button"
-              className="tm-btn tm-btn-sm tm-btn-secondary"
-              style={{ width: '100%', justifyContent: 'center', marginTop: 8, marginBottom: 6 }}
-              onClick={() => {
-                if (dbClient.isElectron) setCloudModalOpen(true)
-                else if (cloudUser) logoutFirebase()
-                else setWebPreviewBypass(false)
-              }}
-            >
-              {dbClient.isElectron ? (
-                <>
-                  <Cloud size={14} />{' '}
-                  {dbClient.getStorageMode() === 'firebase' ? 'Nuvem Firebase' : 'Nuvem (SQLite Local)'}
-                </>
-              ) : cloudUser ? (
-                <>
+            <>
+              <button
+                type="button"
+                className="tm-btn tm-btn-sm tm-btn-secondary"
+                style={{ width: '100%', justifyContent: 'center', marginTop: 8, marginBottom: 6 }}
+                onClick={() => {
+                  if (dbClient.isElectron || cloudUser) setCloudModalOpen(true)
+                  else setWebPreviewBypass(false)
+                }}
+              >
+                {dbClient.isElectron ? (
+                  <>
+                    <Cloud size={14} />{' '}
+                    {dbClient.getStorageMode() === 'firebase' ? 'Equipe & Nuvem' : 'Nuvem (SQLite Local)'}
+                  </>
+                ) : cloudUser ? (
+                  <>
+                    <Users size={14} /> Equipe &amp; Nuvem
+                  </>
+                ) : (
+                  <>
+                    <Cloud size={14} /> Entrar na Nuvem
+                  </>
+                )}
+              </button>
+              {!dbClient.isElectron && cloudUser && (
+                <button
+                  type="button"
+                  className="tm-btn tm-btn-sm tm-btn-secondary"
+                  style={{ width: '100%', justifyContent: 'center', marginBottom: 6, opacity: 0.85 }}
+                  onClick={() => logoutFirebase()}
+                >
                   <LogOut size={14} /> Sair ({cloudUser?.email?.split('@')[0]})
-                </>
-              ) : (
-                <>
-                  <Cloud size={14} /> Entrar na Nuvem
-                </>
+                </button>
               )}
-            </button>
+            </>
           )}
           <small>
             MakerOps • v1.0.0
             {dbClient.getStorageMode() === 'firebase'
-              ? ' • Cloud'
+              ? dbClient.getWorkspaceInfo().isShared
+                ? ' • Equipe'
+                : ' • Cloud'
               : dbClient.isRemoteLan
                 ? ' • LAN'
                 : dbClient.isWebMode

@@ -1,5 +1,19 @@
-import React, { useState } from 'react'
-import { Cloud, Lock, Mail, LogIn, UserPlus, AlertTriangle, ShieldCheck, UploadCloud, HardDrive, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  Cloud,
+  Lock,
+  Mail,
+  LogIn,
+  UserPlus,
+  AlertTriangle,
+  ShieldCheck,
+  UploadCloud,
+  HardDrive,
+  X,
+  Users,
+  Trash2,
+  FileUp
+} from 'lucide-react'
 import {
   isFirebaseConfigured,
   loginWithEmail,
@@ -24,6 +38,91 @@ export default function CloudAuthView({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
+  const [memberEmailInput, setMemberEmailInput] = useState('')
+  const [members, setMembers] = useState([])
+  const [workspaceInfo, setWorkspaceInfo] = useState(dbClient.getWorkspaceInfo())
+  const fileInputRef = useRef(null)
+
+  const refreshSharing = async () => {
+    if (!user) return
+    setWorkspaceInfo(dbClient.getWorkspaceInfo())
+    try {
+      const cfg = await dbClient.getSharingConfig()
+      setMembers(cfg.memberEmails || [])
+    } catch {
+      // ignora se sem permissão
+    }
+  }
+
+  useEffect(() => {
+    refreshSharing()
+  }, [user?.uid])
+
+  const handleAddMember = async (e) => {
+    e.preventDefault()
+    setError('')
+    setInfo('')
+    if (!memberEmailInput.trim()) return
+    setLoading(true)
+    try {
+      const res = await dbClient.addWorkspaceMember(memberEmailInput)
+      setMembers(res.memberEmails || [])
+      setMemberEmailInput('')
+      setInfo('Acesso liberado! Quando essa pessoa entrar com esse e-mail, verá os mesmos dados em tempo real.')
+    } catch (err) {
+      setError(err?.message || 'Não foi possível adicionar o e-mail.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleRemoveMember = async (emailToRemove) => {
+    setError('')
+    setInfo('')
+    setLoading(true)
+    try {
+      const res = await dbClient.removeWorkspaceMember(emailToRemove)
+      setMembers(res.memberEmails || [])
+      setInfo(`Acesso removido para ${emailToRemove}.`)
+    } catch (err) {
+      setError(err?.message || 'Não foi possível remover o acesso.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSwitchWorkspace = (choice) => {
+    const next = dbClient.setWorkspaceChoice(choice)
+    setWorkspaceInfo(next)
+    setInfo(
+      choice === 'shared'
+        ? `Conectado ao espaço compartilhado de ${next.ownerEmail}.`
+        : 'Alternado para o seu espaço pessoal.'
+    )
+    if (onAuthChanged) onAuthChanged()
+  }
+
+  const handleImportJsonFile = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setError('')
+    setInfo('')
+    setLoading(true)
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text)
+      const res = await dbClient.importSnapshotToCloud(parsed)
+      setInfo(
+        `Backup importado com sucesso! ${res.filaments} filamento(s), ${res.inventory} item(ns) de estoque e ${res.jobs} impressão(ões) sincronizados.`
+      )
+      if (onAuthChanged) onAuthChanged()
+    } catch (err) {
+      setError(err?.message || 'Arquivo JSON inválido ou erro ao importar.')
+    } finally {
+      setLoading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -196,7 +295,130 @@ export default function CloudAuthView({
               <div style={{ marginTop: 4, opacity: 0.85 }}>
                 Modo ativo: <strong>{storageMode === 'firebase' ? 'Firebase Nuvem' : 'SQLite Local'}</strong>
               </div>
+              {workspaceInfo?.isShared && (
+                <div style={{ marginTop: 4, color: '#93c5fd' }}>
+                  Espaço compartilhado de: <strong>{workspaceInfo.ownerEmail}</strong>
+                </div>
+              )}
             </div>
+
+            {workspaceInfo?.sharedOffer && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: 'rgba(59,130,246,0.1)',
+                  border: '1px solid rgba(59,130,246,0.3)',
+                  fontSize: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8
+                }}
+              >
+                <div>
+                  Você tem acesso compartilhado ao estoque de{' '}
+                  <strong>{workspaceInfo.sharedOffer.ownerEmail}</strong>.
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <button
+                    type="button"
+                    className={'tm-btn tm-btn-sm ' + (workspaceInfo.isShared ? 'tm-btn-primary' : 'tm-btn-secondary')}
+                    onClick={() => handleSwitchWorkspace('shared')}
+                  >
+                    Espaço Compartilhado
+                  </button>
+                  <button
+                    type="button"
+                    className={'tm-btn tm-btn-sm ' + (!workspaceInfo.isShared ? 'tm-btn-primary' : 'tm-btn-secondary')}
+                    onClick={() => handleSwitchWorkspace('own')}
+                  >
+                    Meu Espaço
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!workspaceInfo?.isShared && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: 'rgba(139,92,246,0.08)',
+                  border: '1px solid rgba(139,92,246,0.28)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13 }}>
+                  <Users size={15} /> Compartilhar acesso (Equipe)
+                </div>
+                <small style={{ opacity: 0.78, fontSize: 12 }}>
+                  Adicione o e-mail de quem vai acessar e editar o mesmo estoque, filamentos e impressões que você.
+                </small>
+                <form onSubmit={handleAddMember} style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="email"
+                    className="tm-input"
+                    placeholder="email@parceira.com"
+                    value={memberEmailInput}
+                    onChange={(e) => setMemberEmailInput(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button type="submit" className="tm-btn tm-btn-sm tm-btn-primary" disabled={loading}>
+                    Adicionar
+                  </button>
+                </form>
+                {members.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {members.map((email) => (
+                      <div
+                        key={email}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '6px 10px',
+                          borderRadius: 8,
+                          background: 'rgba(255,255,255,0.04)',
+                          fontSize: 12
+                        }}
+                      >
+                        <span>{email}</span>
+                        <button
+                          type="button"
+                          className="tm-btn tm-btn-sm tm-btn-secondary"
+                          style={{ padding: '4px 8px' }}
+                          disabled={loading}
+                          onClick={() => handleRemoveMember(email)}
+                          title="Remover acesso"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <small style={{ opacity: 0.65, fontSize: 12 }}>Nenhuma outra pessoa com acesso ainda.</small>
+                )}
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={handleImportJsonFile}
+            />
+            <button
+              type="button"
+              className="tm-btn tm-btn-secondary"
+              disabled={loading}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FileUp size={15} /> {loading ? 'Importando...' : 'Importar Backup JSON → Nuvem'}
+            </button>
 
             {dbClient.isElectron && (
               <>

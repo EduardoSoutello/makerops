@@ -57,6 +57,15 @@ const isRemoteLan = !isElectron && typeof window !== 'undefined' && Boolean(getL
 const isWebMode = !isElectron && !isRemoteLan
 
 let activeCloudUser = null
+let activeWorkspaceInfo = {
+  activeUid: null,
+  ownUid: null,
+  ownerEmail: '',
+  isShared: false,
+  sharedOffer: null
+}
+let workspaceChoice =
+  typeof window !== 'undefined' ? window.localStorage.getItem('makerops_workspace_choice') || 'shared' : 'shared'
 let preferredDesktopMode =
   typeof window !== 'undefined' ? window.localStorage.getItem('makerops_storage_mode') || 'local' : 'local'
 
@@ -65,6 +74,12 @@ function useFirestore() {
   if (isWebMode) return true
   if (isElectron && preferredDesktopMode === 'firebase') return true
   return false
+}
+
+function getWorkspaceUid() {
+  if (!activeCloudUser) return null
+  if (workspaceChoice === 'own') return activeCloudUser.uid
+  return activeWorkspaceInfo.activeUid || activeCloudUser.uid
 }
 
 const EMPTY_DASHBOARD = {
@@ -106,6 +121,83 @@ export const dbClient = {
 
   setCloudUser(user) {
     activeCloudUser = user || null
+    if (!activeCloudUser) {
+      activeWorkspaceInfo = {
+        activeUid: null,
+        ownUid: null,
+        ownerEmail: '',
+        isShared: false,
+        sharedOffer: null
+      }
+    } else if (activeWorkspaceInfo.ownUid !== activeCloudUser.uid) {
+      activeWorkspaceInfo = {
+        activeUid: activeCloudUser.uid,
+        ownUid: activeCloudUser.uid,
+        ownerEmail: activeCloudUser.email || '',
+        isShared: false,
+        sharedOffer: null
+      }
+    }
+  },
+
+  async resolveCloudWorkspace() {
+    if (!activeCloudUser || !isFirebaseConfigured()) return activeWorkspaceInfo
+    const resolved = await firestoreClient.resolveWorkspace(activeCloudUser)
+    activeWorkspaceInfo = resolved
+    return this.getWorkspaceInfo()
+  },
+
+  getWorkspaceInfo() {
+    const usingShared = Boolean(activeWorkspaceInfo.sharedOffer && workspaceChoice !== 'own')
+    return {
+      ...activeWorkspaceInfo,
+      activeUid: usingShared ? activeWorkspaceInfo.sharedOffer.ownerUid : activeCloudUser?.uid || null,
+      isShared: usingShared,
+      ownerEmail: usingShared
+        ? activeWorkspaceInfo.sharedOffer.ownerEmail
+        : activeCloudUser?.email || ''
+    }
+  },
+
+  setWorkspaceChoice(choice) {
+    workspaceChoice = choice === 'own' ? 'own' : 'shared'
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('makerops_workspace_choice', workspaceChoice)
+      } catch {
+        // ignore
+      }
+    }
+    return this.getWorkspaceInfo()
+  },
+
+  async getSharingConfig() {
+    if (!activeCloudUser) return { ownerUid: '', ownerEmail: '', memberEmails: [] }
+    return firestoreClient.getSharingConfig(activeCloudUser.uid)
+  },
+
+  async addWorkspaceMember(email) {
+    if (!activeCloudUser) throw new Error('Faça login no Firebase primeiro.')
+    return firestoreClient.addWorkspaceMember(activeCloudUser.uid, activeCloudUser.email || '', email)
+  },
+
+  async removeWorkspaceMember(email) {
+    if (!activeCloudUser) throw new Error('Faça login no Firebase primeiro.')
+    return firestoreClient.removeWorkspaceMember(activeCloudUser.uid, email)
+  },
+
+  async importSnapshotToCloud(snapshot) {
+    if (!activeCloudUser) throw new Error('Faça login no Firebase antes de importar.')
+    const targetUid = getWorkspaceUid()
+    return firestoreClient.migrateLocalSnapshot(targetUid, {
+      energy: snapshot?.energy || null,
+      energyHistory: Array.isArray(snapshot?.energyHistory) ? snapshot.energyHistory : [],
+      filaments: Array.isArray(snapshot?.filaments) ? snapshot.filaments : [],
+      filamentMovements: Array.isArray(snapshot?.filamentMovements) ? snapshot.filamentMovements : [],
+      inventory: Array.isArray(snapshot?.inventory) ? snapshot.inventory : [],
+      inventoryMovements: Array.isArray(snapshot?.inventoryMovements) ? snapshot.inventoryMovements : [],
+      jobs: Array.isArray(snapshot?.jobs) ? snapshot.jobs : []
+    })
   },
 
   getCloudUser() {
@@ -140,7 +232,7 @@ export const dbClient = {
       window.tentakDB.listPrintJobs()
     ])
     // bambu_settings nunca é incluído na migração
-    return firestoreClient.migrateLocalSnapshot(activeCloudUser.uid, {
+    return firestoreClient.migrateLocalSnapshot(getWorkspaceUid(), {
       energy,
       filaments: filaments || [],
       inventory: inventory || [],
@@ -149,7 +241,7 @@ export const dbClient = {
   },
 
   async getDashboard() {
-    if (useFirestore()) return firestoreClient.getDashboard(activeCloudUser.uid)
+    if (useFirestore()) return firestoreClient.getDashboard(getWorkspaceUid())
     if (isElectron) return window.tentakDB.getDashboard()
     const remote = await callLanRpc('getDashboard', [], null)
     return remote || EMPTY_DASHBOARD
@@ -158,139 +250,139 @@ export const dbClient = {
   openDbFolder: () => (isElectron && !useFirestore() ? window.tentakDB.openDbFolder() : Promise.resolve(false)),
 
   exportBackup: () => {
-    if (useFirestore()) return firestoreClient.exportBackup(activeCloudUser.uid)
+    if (useFirestore()) return firestoreClient.exportBackup(getWorkspaceUid())
     if (isElectron) return window.tentakDB.exportBackup()
     return Promise.resolve({ canceled: true })
   },
 
   getEnergy: () => {
-    if (useFirestore()) return firestoreClient.getEnergy(activeCloudUser.uid)
+    if (useFirestore()) return firestoreClient.getEnergy(getWorkspaceUid())
     if (isElectron) return window.tentakDB.getEnergy()
     return callLanRpc('getEnergy', [], EMPTY_DASHBOARD.energy)
   },
 
   listEnergyHistory: (limit = 30) => {
-    if (useFirestore()) return firestoreClient.listEnergyHistory(activeCloudUser.uid, limit)
+    if (useFirestore()) return firestoreClient.listEnergyHistory(getWorkspaceUid(), limit)
     if (isElectron) return window.tentakDB.listEnergyHistory(limit)
     return callLanRpc('listEnergyHistory', [limit], [])
   },
 
   saveEnergy: (payload) => {
-    if (useFirestore()) return firestoreClient.saveEnergy(activeCloudUser.uid, payload)
+    if (useFirestore()) return firestoreClient.saveEnergy(getWorkspaceUid(), payload)
     if (isElectron) return window.tentakDB.saveEnergy(payload)
     return callLanRpc('saveEnergy', [payload], payload)
   },
 
   listFilaments: (includeInactive = false) => {
-    if (useFirestore()) return firestoreClient.listFilaments(activeCloudUser.uid, includeInactive)
+    if (useFirestore()) return firestoreClient.listFilaments(getWorkspaceUid(), includeInactive)
     if (isElectron) return window.tentakDB.listFilaments(includeInactive)
     return callLanRpc('listFilaments', [includeInactive], [])
   },
 
   createFilament: (data) => {
-    if (useFirestore()) return firestoreClient.createFilament(activeCloudUser.uid, data)
+    if (useFirestore()) return firestoreClient.createFilament(getWorkspaceUid(), data)
     if (isElectron) return window.tentakDB.createFilament(data)
     return callLanRpc('createFilament', [data], data)
   },
 
   updateFilament: (id, data) => {
-    if (useFirestore()) return firestoreClient.updateFilament(activeCloudUser.uid, id, data)
+    if (useFirestore()) return firestoreClient.updateFilament(getWorkspaceUid(), id, data)
     if (isElectron) return window.tentakDB.updateFilament(id, data)
     return callLanRpc('updateFilament', [id, data], data)
   },
 
   adjustFilamentWeight: (id, delta, type, notes) => {
-    if (useFirestore()) return firestoreClient.adjustFilamentWeight(activeCloudUser.uid, id, delta, type, notes)
+    if (useFirestore()) return firestoreClient.adjustFilamentWeight(getWorkspaceUid(), id, delta, type, notes)
     if (isElectron) return window.tentakDB.adjustFilamentWeight(id, delta, type, notes)
     return callLanRpc('adjustFilamentWeight', [id, delta, type, notes], null)
   },
 
   deleteFilament: (id) => {
-    if (useFirestore()) return firestoreClient.deleteFilament(activeCloudUser.uid, id)
+    if (useFirestore()) return firestoreClient.deleteFilament(getWorkspaceUid(), id)
     if (isElectron) return window.tentakDB.deleteFilament(id)
     return callLanRpc('deleteFilament', [id], { deleted: true })
   },
 
   listFilamentMovements: (filamentId, limit = 50) => {
-    if (useFirestore()) return firestoreClient.listFilamentMovements(activeCloudUser.uid, filamentId, limit)
+    if (useFirestore()) return firestoreClient.listFilamentMovements(getWorkspaceUid(), filamentId, limit)
     if (isElectron) return window.tentakDB.listFilamentMovements(filamentId, limit)
     return callLanRpc('listFilamentMovements', [filamentId, limit], [])
   },
 
   listInventory: () => {
-    if (useFirestore()) return firestoreClient.listInventory(activeCloudUser.uid)
+    if (useFirestore()) return firestoreClient.listInventory(getWorkspaceUid())
     if (isElectron) return window.tentakDB.listInventory()
     return callLanRpc('listInventory', [], [])
   },
 
   createInventory: (data) => {
-    if (useFirestore()) return firestoreClient.createInventory(activeCloudUser.uid, data)
+    if (useFirestore()) return firestoreClient.createInventory(getWorkspaceUid(), data)
     if (isElectron) return window.tentakDB.createInventory(data)
     return callLanRpc('createInventory', [data], data)
   },
 
   updateInventory: (id, data) => {
-    if (useFirestore()) return firestoreClient.updateInventory(activeCloudUser.uid, id, data)
+    if (useFirestore()) return firestoreClient.updateInventory(getWorkspaceUid(), id, data)
     if (isElectron) return window.tentakDB.updateInventory(id, data)
     return callLanRpc('updateInventory', [id, data], data)
   },
 
   adjustInventory: (id, delta, type, notes) => {
-    if (useFirestore()) return firestoreClient.adjustInventory(activeCloudUser.uid, id, delta, type, notes)
+    if (useFirestore()) return firestoreClient.adjustInventory(getWorkspaceUid(), id, delta, type, notes)
     if (isElectron) return window.tentakDB.adjustInventory(id, delta, type, notes)
     return callLanRpc('adjustInventory', [id, delta, type, notes], null)
   },
 
   restockInventory: (id, data) => {
-    if (useFirestore()) return firestoreClient.restockInventory(activeCloudUser.uid, id, data)
+    if (useFirestore()) return firestoreClient.restockInventory(getWorkspaceUid(), id, data)
     if (isElectron) return window.tentakDB.restockInventory(id, data)
     return callLanRpc('restockInventory', [id, data], null)
   },
 
   listInventoryMovements: (itemId) => {
-    if (useFirestore()) return firestoreClient.listInventoryMovements(activeCloudUser.uid, itemId)
+    if (useFirestore()) return firestoreClient.listInventoryMovements(getWorkspaceUid(), itemId)
     if (isElectron) return window.tentakDB.listInventoryMovements(itemId)
     return callLanRpc('listInventoryMovements', [itemId], [])
   },
 
   deleteInventory: (id) => {
-    if (useFirestore()) return firestoreClient.deleteInventory(activeCloudUser.uid, id)
+    if (useFirestore()) return firestoreClient.deleteInventory(getWorkspaceUid(), id)
     if (isElectron) return window.tentakDB.deleteInventory(id)
     return callLanRpc('deleteInventory', [id], { deleted: true })
   },
 
   listPrintJobs: () => {
-    if (useFirestore()) return firestoreClient.listPrintJobs(activeCloudUser.uid)
+    if (useFirestore()) return firestoreClient.listPrintJobs(getWorkspaceUid())
     if (isElectron) return window.tentakDB.listPrintJobs()
     return callLanRpc('listPrintJobs', [], [])
   },
 
   createPrintJob: (data) => {
-    if (useFirestore()) return firestoreClient.createPrintJob(activeCloudUser.uid, data)
+    if (useFirestore()) return firestoreClient.createPrintJob(getWorkspaceUid(), data)
     if (isElectron) return window.tentakDB.createPrintJob(data)
     return callLanRpc('createPrintJob', [data], data)
   },
 
   updatePrintJobStatus: (id, status) => {
-    if (useFirestore()) return firestoreClient.updatePrintJobStatus(activeCloudUser.uid, id, status)
+    if (useFirestore()) return firestoreClient.updatePrintJobStatus(getWorkspaceUid(), id, status)
     if (isElectron) return window.tentakDB.updatePrintJobStatus(id, status)
     return callLanRpc('updatePrintJobStatus', [id, status], null)
   },
 
   deductPrintJobFilaments: (id) => {
-    if (useFirestore()) return firestoreClient.deductPrintJobFilaments(activeCloudUser.uid, id)
+    if (useFirestore()) return firestoreClient.deductPrintJobFilaments(getWorkspaceUid(), id)
     if (isElectron) return window.tentakDB.deductPrintJobFilaments(id)
     return callLanRpc('deductPrintJobFilaments', [id], null)
   },
 
   restorePrintJobFilaments: (id) => {
-    if (useFirestore()) return firestoreClient.restorePrintJobFilaments(activeCloudUser.uid, id)
+    if (useFirestore()) return firestoreClient.restorePrintJobFilaments(getWorkspaceUid(), id)
     if (isElectron) return window.tentakDB.restorePrintJobFilaments(id)
     return callLanRpc('restorePrintJobFilaments', [id], null)
   },
 
   deletePrintJob: (id) => {
-    if (useFirestore()) return firestoreClient.deletePrintJob(activeCloudUser.uid, id)
+    if (useFirestore()) return firestoreClient.deletePrintJob(getWorkspaceUid(), id)
     if (isElectron) return window.tentakDB.deletePrintJob(id)
     return callLanRpc('deletePrintJob', [id], { deleted: true })
   },
