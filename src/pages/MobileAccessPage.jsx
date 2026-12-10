@@ -6,12 +6,17 @@ export default function MobileAccessPage() {
   const [status, setStatus] = useState(null)
   const [loading, setLoading] = useState(true)
   const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
 
   const loadStatus = async () => {
     setLoading(true)
+    setError('')
     try {
       const res = await dbClient.lanGetStatus()
       setStatus(res || { running: false, addresses: [] })
+    } catch (err) {
+      setError(err?.message || 'Não foi possível consultar o servidor LAN.')
+      setStatus({ running: false, addresses: [] })
     } finally {
       setLoading(false)
     }
@@ -23,22 +28,35 @@ export default function MobileAccessPage() {
 
   const handleToggle = async () => {
     setLoading(true)
+    setError('')
     try {
       const res = status?.running ? await dbClient.lanStop() : await dbClient.lanStart()
       setStatus(res)
+    } catch (err) {
+      setError(err?.message || 'Erro ao alterar estado do servidor LAN.')
     } finally {
       setLoading(false)
     }
   }
 
   const handleSelectIp = async (ip) => {
-    const res = await dbClient.lanSelectIp(ip)
-    setStatus(res)
+    setError('')
+    try {
+      const res = await dbClient.lanSelectIp(ip)
+      setStatus(res)
+    } catch (err) {
+      setError(err?.message || 'Erro ao selecionar IP.')
+    }
   }
 
   const handleRegenerate = async () => {
-    const res = await dbClient.lanRegenerateToken()
-    setStatus(res)
+    setError('')
+    try {
+      const res = await dbClient.lanRegenerateToken()
+      setStatus(res)
+    } catch (err) {
+      setError(err?.message || 'Erro ao gerar novo token.')
+    }
   }
 
   const handleCopy = () => {
@@ -91,6 +109,21 @@ export default function MobileAccessPage() {
           <Power size={16} /> {status?.running ? 'Pausar Servidor LAN' : 'Ativar Servidor LAN'}
         </button>
       </div>
+
+      {error && (
+        <div
+          className="tm-card"
+          style={{
+            marginBottom: 16,
+            borderColor: 'rgba(239,68,68,0.4)',
+            background: 'rgba(239,68,68,0.1)',
+            color: '#fca5a5',
+            fontSize: 13
+          }}
+        >
+          {error}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
         {/* Card do QR Code */}

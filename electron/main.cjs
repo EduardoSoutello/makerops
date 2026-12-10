@@ -162,6 +162,8 @@ function registerIpcHandlers() {
   ipcMain.handle('db:adjustInventory', (_e, id, delta, type, notes) =>
     db.adjustInventoryQuantity(id, delta, type, notes)
   )
+  ipcMain.handle('db:restockInventory', (_e, id, data) => db.restockInventoryItem(id, data))
+  ipcMain.handle('db:listInventoryMovements', (_e, itemId) => db.listInventoryMovements(itemId))
   ipcMain.handle('db:deleteInventory', (_e, id) => db.deleteInventoryItem(id))
 
   // Impressões & Orçamentos
@@ -253,6 +255,34 @@ function registerIpcHandlers() {
   ipcMain.handle('bambu:setAmsLink', (_e, slotKey, filamentId) =>
     db.setAmsSlotLink(slotKey, filamentId)
   )
+
+  // ==================== SERVIDOR LAN / ACESSO QR CODE ====================
+  ipcMain.handle('lan:getStatus', async () => {
+    if (!lanServer) return { running: false, addresses: [] }
+    return lanServer.getStatus()
+  })
+
+  ipcMain.handle('lan:start', async () => {
+    if (!lanServer) return { running: false, addresses: [] }
+    return lanServer.start(3847)
+  })
+
+  ipcMain.handle('lan:stop', async () => {
+    if (!lanServer) return { running: false, addresses: [] }
+    return lanServer.stop()
+  })
+
+  ipcMain.handle('lan:selectIp', async (_e, ip) => {
+    if (!lanServer) return { running: false, addresses: [] }
+    lanServer.setPreferredIp(ip)
+    return lanServer.getStatus()
+  })
+
+  ipcMain.handle('lan:regenerateToken', async () => {
+    if (!lanServer) return { running: false, addresses: [] }
+    lanServer.regenerateToken()
+    return lanServer.getStatus()
+  })
 }
 
 function resolveAppIcon() {

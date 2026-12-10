@@ -94,18 +94,16 @@ class LanServer {
       bambuGetSettings: () => db.getBambuSettings(),
       bambuSaveSettings: (payload) => db.saveBambuSettings(payload),
       bambuGetPrinterStatus: () => (bambu ? bambu.getPrinterStatus() : { connected: false, state: 'DISCONNECTED' }),
-      bambuListAmsLinks: () => db.listAmsLinks(),
-      bambuSetAmsLink: (slotKey, filamentId) => db.setAmsLink(slotKey, filamentId),
+      bambuListAmsLinks: () => db.listAmsSlotLinks(),
+      bambuSetAmsLink: (slotKey, filamentId) => db.setAmsSlotLink(slotKey, filamentId),
       bambuListWatchFiles: () => {
         const cfg = db.getBambuSettings()
-        return bambu && cfg?.watch_folder ? bambu.listWatchedFiles(cfg.watch_folder) : []
+        return bambu && cfg?.watch_folder ? bambu.listWatchFolderFiles(cfg.watch_folder) : []
       },
       bambuOpenInStudio: (fileName, bytesArray) => {
         if (!bambu) return { ok: false, error: 'Serviço Bambu indisponível.' }
         const cfg = db.getBambuSettings()
-        const exe = cfg?.studio_exe_path || bambu.detectBambuStudioExe()
-        if (!exe) return { ok: false, error: 'Bambu Studio não encontrado no PC hospedeiro.' }
-        return bambu.openBufferInBambuStudio(fileName, bytesArray, exe)
+        return bambu.openInBambuStudio(fileName, bytesArray, cfg?.studio_exe_path || '')
       }
     }
   }
@@ -206,12 +204,19 @@ class LanServer {
 
     const ext = path.extname(targetPath).toLowerCase()
     const contentType = MIME_TYPES[ext] || 'application/octet-stream'
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600'
-    })
-    if (req.method === 'HEAD') return res.end()
-    fs.createReadStream(targetPath).pipe(res)
+    try {
+      const content = fs.readFileSync(targetPath)
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': content.length,
+        'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600'
+      })
+      if (req.method === 'HEAD') return res.end()
+      res.end(content)
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end(`Erro ao ler arquivo estático: ${err?.message || 'desconhecido'}`)
+    }
   }
 
   async start(preferredPort = 3847) {
