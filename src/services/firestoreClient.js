@@ -1,0 +1,711 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  orderBy,
+  limit as fsLimit,
+  runTransaction
+} from 'firebase/firestore'
+import { getFirebaseDb } from './firebaseConfig'
+
+const DEFAULT_ENERGY = {
+  id: 1,
+  provider_name: 'Concessionária Local',
+  calculation_mode: 'bill',
+  total_bill_brl: 285,
+  total_kwh_consumed: 300,
+  extra_taxes_brl: 0,
+  calculated_kwh_price: 0.95,
+  default_printer_watts: 350,
+  notes: ''
+}
+
+function nowIso() {
+  return new Date().toISOString()
+}
+
+function requireDbAndUid(uid) {
+  const db = getFirebaseDb()
+  if (!db) throw new Error('Firebase Firestore não configurado.')
+  if (!uid) throw new Error('Usuário não autenticado no Firebase.')
+  return { db, uid: String(uid) }
+}
+
+function userCol(db, uid, name) {
+  return collection(db, 'users', uid, name)
+}
+
+function userDoc(db, uid, colName, docId) {
+  return doc(db, 'users', uid, colName, String(docId))
+}
+
+function mapDoc(snap) {
+  return { id: snap.id, ...snap.data() }
+}
+
+export const firestoreClient = {
+  // ==================== ENERGIA ====================
+  async getEnergy(uid) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'settings', 'energy')
+    const snap = await getDoc(ref)
+    if (!snap.exists()) return { ...DEFAULT_ENERGY }
+    return { ...DEFAULT_ENERGY, ...snap.data(), id: 1 }
+  },
+
+  async listEnergyHistory(uid, maxRows = 30) {
+    const { db } = requireDbAndUid(uid)
+    const q = query(userCol(db, uid, 'energy_history'), orderBy('created_at', 'desc'), fsLimit(Number(maxRows) || 30))
+    const snap = await getDocs(q)
+    return snap.docs.map(mapDoc)
+  },
+
+  async saveEnergy(uid, payload) {
+    const { db } = requireDbAndUid(uid)
+    const mode = payload.calculation_mode === 'manual' ? 'manual' : 'bill'
+    const totalBill = Number(payload.total_bill_brl) || 0
+    const totalKwh = Number(payload.total_kwh_consumed) || 0
+    const extraTaxes = Number(payload.extra_taxes_brl) || 0
+    let kwhPrice = Number(payload.calculated_kwh_price) || 0
+    if (mode === 'bill' && totalKwh > 0) {
+      kwhPrice = (totalBill + extraTaxes) / totalKwh
+    }
+    kwhPrice = Math.max(0, Number(kwhPrice.toFixed(4)))
+
+    const record = {
+      id: 1,
+      provider_name: String(payload.provider_name || 'Concessionária Local').trim(),
+      calculation_mode: mode,
+      total_bill_brl: totalBill,
+      total_kwh_consumed: totalKwh,
+      extra_taxes_brl: extraTaxes,
+      calculated_kwh_price: kwhPrice,
+      default_printer_watts: Number(payload.default_printer_watts) || 350,
+      notes: String(payload.notes || '').trim(),
+      updated_at: nowIso()
+    }
+
+    await setDoc(userDoc(db, uid, 'settings', 'energy'), record, { merge: true })
+
+    if (payload.saveHistory !== false) {
+      await addDoc(userCol(db, uid, 'energy_history'), {
+        reference_label: String(payload.reference_label || new Date().toLocaleDateString('pt-BR')).trim(),
+        provider_name: record.provider_name,
+        total_bill_brl: totalBill,
+        total_kwh_consumed: totalKwh,
+        extra_taxes_brl: extraTaxes,
+        kwh_price: kwhPrice,
+        notes: record.notes,
+        created_at: nowIso()
+      })
+    }
+
+    return record
+  },
+
+  // ==================== FILAMENTOS ====================
+  async listFilaments(uid, includeInactive = false) {
+    const { db } = requireDbAndUid(uid)
+    const snap = await getDocs(userCol(db, uid, 'filaments'))
+    let list = snap.docs.map(mapDoc)
+    if (!includeInactive) {
+      list = list.filter((f) => f.active !== 0 && f.active !== false)
+    }
+    list.sort((a, b) => {
+      const actDiff = (b.active ? 1 : 0) - (a.active ? 1 : 0)
+      if (actDiff !== 0) return actDiff
+      const remDiff = (Number(a.remaining_weight_g) || 0) - (Number(b.remaining_weight_g) || 0)
+      if (remDiff !== 0) return remDiff
+      return String(a.name || '').localeCompare(String(b.name || ''))
+    })
+    return list
+  },
+
+  async createFilament(uid, data) {
+    const { db } = requireDbAndUid(uid)
+    const initial = Number(data.initial_weight_g) || 1000
+    const remaining = data.remaining_weight_g !== undefined ? Number(data.remaining_weight_g) : initial
+    const now = nowIso()
+    const payload = {
+      name: String(data.name || 'Filamento Sem Nome').trim(),
+      brand: String(data.brand || '').trim(),
+      material: String(data.material || 'PLA').trim(),
+      color_name: String(data.color_name || '').trim(),
+      color_hex: String(data.color_hex || '#8b5cf6').trim(),
+      diameter_mm: Number(data.diameter_mm) || 1.75,
+      price_per_kg: Number(data.price_per_kg) || 120,
+      initial_weight_g: initial,
+      remaining_weight_g: Math.max(0, remaining),
+      min_alert_g: Number(data.min_alert_g) || 200,
+      supplier: String(data.supplier || '').trim(),
+      location: String(data.location || '').trim(),
+      notes: String(data.notes || '').trim(),
+      active: 1,
+      created_at: now,
+      updated_at: now
+    }
+    const ref = await addDoc(userCol(db, uid, 'filaments'), payload)
+    await addDoc(userCol(db, uid, 'filament_movements'), {
+      filament_id: ref.id,
+      filament_name: payload.name,
+      material: payload.material,
+      color_hex: payload.color_hex,
+      movement_type: 'entrada',
+      grams_delta: remaining,
+      weight_before_g: 0,
+      weight_after_g: remaining,
+      notes: 'Cadastro inicial de bobina',
+      created_at: now
+    })
+    return { id: ref.id, ...payload }
+  },
+
+  async updateFilament(uid, id, data) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'filaments', id)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) throw new Error('Filamento não encontrado.')
+    const current = snap.data()
+    const nextRem = data.remaining_weight_g !== undefined ? Math.max(0, Number(data.remaining_weight_g)) : current.remaining_weight_g
+    const updated = {
+      name: String(data.name ?? current.name).trim(),
+      brand: String(data.brand ?? current.brand ?? '').trim(),
+      material: String(data.material ?? current.material ?? 'PLA').trim(),
+      color_name: String(data.color_name ?? current.color_name ?? '').trim(),
+      color_hex: String(data.color_hex ?? current.color_hex ?? '#8b5cf6').trim(),
+      diameter_mm: Number(data.diameter_mm ?? current.diameter_mm ?? 1.75),
+      price_per_kg: Number(data.price_per_kg ?? current.price_per_kg ?? 120),
+      initial_weight_g: Number(data.initial_weight_g ?? current.initial_weight_g ?? 1000),
+      remaining_weight_g: nextRem,
+      min_alert_g: Number(data.min_alert_g ?? current.min_alert_g ?? 200),
+      supplier: String(data.supplier ?? current.supplier ?? '').trim(),
+      location: String(data.location ?? current.location ?? '').trim(),
+      notes: String(data.notes ?? current.notes ?? '').trim(),
+      active: data.active !== undefined ? (data.active ? 1 : 0) : (current.active ?? 1),
+      updated_at: nowIso()
+    }
+    await updateDoc(ref, updated)
+    if (Math.abs(nextRem - Number(current.remaining_weight_g || 0)) > 0.001) {
+      await addDoc(userCol(db, uid, 'filament_movements'), {
+        filament_id: String(id),
+        filament_name: updated.name,
+        material: updated.material,
+        color_hex: updated.color_hex,
+        movement_type: 'ajuste',
+        grams_delta: nextRem - Number(current.remaining_weight_g || 0),
+        weight_before_g: Number(current.remaining_weight_g || 0),
+        weight_after_g: nextRem,
+        notes: 'Edição manual de saldo',
+        created_at: nowIso()
+      })
+    }
+    return { id: String(id), ...current, ...updated }
+  },
+
+  async adjustFilamentWeight(uid, id, gramsDelta, movementType = 'ajuste', notes = '', printJobId = null) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'filaments', id)
+    const delta = Number(gramsDelta) || 0
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists()) throw new Error('Filamento não encontrado.')
+      const current = snap.data()
+      const before = Number(current.remaining_weight_g) || 0
+      const after = Math.max(0, Number((before + delta).toFixed(2)))
+      const updated = { ...current, remaining_weight_g: after, updated_at: nowIso() }
+      tx.update(ref, { remaining_weight_g: after, updated_at: updated.updated_at })
+      return { id: String(id), updated, before, after }
+    })
+
+    await addDoc(userCol(db, uid, 'filament_movements'), {
+      filament_id: String(id),
+      filament_name: result.updated.name,
+      material: result.updated.material,
+      color_hex: result.updated.color_hex,
+      movement_type: movementType,
+      grams_delta: delta,
+      weight_before_g: result.before,
+      weight_after_g: result.after,
+      print_job_id: printJobId,
+      notes: String(notes || '').trim(),
+      created_at: nowIso()
+    })
+    return { id: result.id, ...result.updated }
+  },
+
+  async deleteFilament(uid, id) {
+    const { db } = requireDbAndUid(uid)
+    await deleteDoc(userDoc(db, uid, 'filaments', id))
+    return { deleted: true }
+  },
+
+  async listFilamentMovements(uid, filamentId = null, maxRows = 50) {
+    const { db } = requireDbAndUid(uid)
+    const colRef = userCol(db, uid, 'filament_movements')
+    const q = filamentId
+      ? query(colRef, where('filament_id', '==', String(filamentId)), orderBy('created_at', 'desc'), fsLimit(Number(maxRows) || 50))
+      : query(colRef, orderBy('created_at', 'desc'), fsLimit(Number(maxRows) || 50))
+    try {
+      const snap = await getDocs(q)
+      return snap.docs.map(mapDoc)
+    } catch {
+      // Fallback sem índice composto (filtra/ordena no cliente)
+      const snap = await getDocs(colRef)
+      let rows = snap.docs.map(mapDoc)
+      if (filamentId) rows = rows.filter((r) => String(r.filament_id) === String(filamentId))
+      rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      return rows.slice(0, Number(maxRows) || 50)
+    }
+  },
+
+  // ==================== ESTOQUE GERAL ====================
+  async listInventory(uid) {
+    const { db } = requireDbAndUid(uid)
+    const snap = await getDocs(userCol(db, uid, 'inventory_items'))
+    const items = snap.docs.map(mapDoc)
+    items.sort((a, b) =>
+      String(a.category || '').localeCompare(String(b.category || '')) ||
+      String(a.name || '').localeCompare(String(b.name || ''))
+    )
+    return items
+  },
+
+  async createInventory(uid, data) {
+    const { db } = requireDbAndUid(uid)
+    const qty = Math.max(0, Number(data.quantity) || 0)
+    const unitCost = Math.max(0, Number(data.unit_cost) || 0)
+    const now = nowIso()
+    const payload = {
+      name: String(data.name || 'Item sem nome').trim(),
+      category: String(data.category || 'Insumos').trim(),
+      sku: String(data.sku || '').trim(),
+      unit: String(data.unit || 'un').trim(),
+      quantity: qty,
+      min_quantity: Math.max(0, Number(data.min_quantity) || 0),
+      unit_cost: unitCost,
+      supplier: String(data.supplier || '').trim(),
+      location: String(data.location || '').trim(),
+      notes: String(data.notes || '').trim(),
+      created_at: now,
+      updated_at: now
+    }
+    const ref = await addDoc(userCol(db, uid, 'inventory_items'), payload)
+    if (qty > 0) {
+      await addDoc(userCol(db, uid, 'inventory_movements'), {
+        item_id: ref.id,
+        movement_type: 'entrada',
+        qty_delta: qty,
+        qty_before: 0,
+        qty_after: qty,
+        unit_cost: unitCost,
+        total_cost: Number((qty * unitCost).toFixed(4)),
+        supplier: payload.supplier,
+        notes: 'Cadastro inicial no estoque',
+        created_at: now
+      })
+    }
+    return { id: ref.id, ...payload }
+  },
+
+  async updateInventory(uid, id, data) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'inventory_items', id)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) throw new Error('Item não encontrado.')
+    const current = snap.data()
+    const nextQty = data.quantity !== undefined ? Math.max(0, Number(data.quantity)) : current.quantity
+    const updated = {
+      name: String(data.name ?? current.name).trim(),
+      category: String(data.category ?? current.category ?? 'Insumos').trim(),
+      sku: String(data.sku ?? current.sku ?? '').trim(),
+      unit: String(data.unit ?? current.unit ?? 'un').trim(),
+      quantity: nextQty,
+      min_quantity: Math.max(0, Number(data.min_quantity ?? current.min_quantity ?? 0)),
+      unit_cost: Math.max(0, Number(data.unit_cost ?? current.unit_cost ?? 0)),
+      supplier: String(data.supplier ?? current.supplier ?? '').trim(),
+      location: String(data.location ?? current.location ?? '').trim(),
+      notes: String(data.notes ?? current.notes ?? '').trim(),
+      updated_at: nowIso()
+    }
+    await updateDoc(ref, updated)
+    if (Math.abs(nextQty - Number(current.quantity || 0)) > 0.0001) {
+      await addDoc(userCol(db, uid, 'inventory_movements'), {
+        item_id: String(id),
+        movement_type: 'ajuste',
+        qty_delta: nextQty - Number(current.quantity || 0),
+        qty_before: Number(current.quantity || 0),
+        qty_after: nextQty,
+        unit_cost: updated.unit_cost,
+        total_cost: Number((Math.abs(nextQty - Number(current.quantity || 0)) * updated.unit_cost).toFixed(4)),
+        supplier: updated.supplier,
+        notes: 'Edição manual de saldo',
+        created_at: nowIso()
+      })
+    }
+    return { id: String(id), ...current, ...updated }
+  },
+
+  async adjustInventory(uid, id, qtyDelta, movementType = 'ajuste', notes = '') {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'inventory_items', id)
+    const delta = Number(qtyDelta) || 0
+    const res = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists()) throw new Error('Item não encontrado.')
+      const current = snap.data()
+      const before = Number(current.quantity) || 0
+      const after = Math.max(0, Number((before + delta).toFixed(3)))
+      const updated = { ...current, quantity: after, updated_at: nowIso() }
+      tx.update(ref, { quantity: after, updated_at: updated.updated_at })
+      return { id: String(id), updated, before, after }
+    })
+
+    await addDoc(userCol(db, uid, 'inventory_movements'), {
+      item_id: String(id),
+      movement_type: movementType,
+      qty_delta: delta,
+      qty_before: res.before,
+      qty_after: res.after,
+      unit_cost: Number(res.updated.unit_cost) || 0,
+      total_cost: Number((Math.abs(delta) * (Number(res.updated.unit_cost) || 0)).toFixed(4)),
+      supplier: res.updated.supplier || '',
+      notes: String(notes || '').trim(),
+      created_at: nowIso()
+    })
+    return { id: res.id, ...res.updated }
+  },
+
+  async restockInventory(uid, id, data) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'inventory_items', id)
+    const addedQty = Number(data.quantity) || 0
+    if (addedQty <= 0) throw new Error('Quantidade de reposição deve ser maior que zero.')
+
+    const totalCostInput = data.total_cost !== undefined && data.total_cost !== '' ? Number(data.total_cost) : null
+    const unitCostInput = data.unit_cost !== undefined && data.unit_cost !== '' ? Number(data.unit_cost) : null
+    const batchUnitCost =
+      unitCostInput !== null && unitCostInput >= 0
+        ? unitCostInput
+        : totalCostInput !== null && totalCostInput >= 0
+          ? Number((totalCostInput / addedQty).toFixed(4))
+          : 0
+    const batchTotalCost =
+      totalCostInput !== null && totalCostInput >= 0
+        ? Number(totalCostInput.toFixed(4))
+        : Number((addedQty * batchUnitCost).toFixed(4))
+
+    const res = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists()) throw new Error('Item não encontrado.')
+      const current = snap.data()
+      const beforeQty = Math.max(0, Number(current.quantity) || 0)
+      const beforeCost = Math.max(0, Number(current.unit_cost) || 0)
+      const afterQty = Number((beforeQty + addedQty).toFixed(3))
+      const weightedAvgCost =
+        afterQty > 0
+          ? Number(((beforeQty * beforeCost + addedQty * batchUnitCost) / afterQty).toFixed(4))
+          : batchUnitCost
+      const nextSupplier = String(data.supplier || current.supplier || '').trim()
+      const updatedAt = nowIso()
+      tx.update(ref, {
+        quantity: afterQty,
+        unit_cost: weightedAvgCost,
+        supplier: nextSupplier,
+        updated_at: updatedAt
+      })
+      return {
+        id: String(id),
+        updated: { ...current, quantity: afterQty, unit_cost: weightedAvgCost, supplier: nextSupplier, updated_at: updatedAt },
+        beforeQty,
+        afterQty,
+        nextSupplier
+      }
+    })
+
+    await addDoc(userCol(db, uid, 'inventory_movements'), {
+      item_id: String(id),
+      movement_type: 'reposicao',
+      qty_delta: addedQty,
+      qty_before: res.beforeQty,
+      qty_after: res.afterQty,
+      unit_cost: batchUnitCost,
+      total_cost: batchTotalCost,
+      supplier: res.nextSupplier,
+      notes: String(data.notes || 'Reposição de lote').trim(),
+      created_at: nowIso()
+    })
+    return { id: res.id, ...res.updated }
+  },
+
+  async listInventoryMovements(uid, itemId) {
+    const { db } = requireDbAndUid(uid)
+    const colRef = userCol(db, uid, 'inventory_movements')
+    const snap = await getDocs(query(colRef, where('item_id', '==', String(itemId))))
+    const rows = snap.docs.map(mapDoc)
+    rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    return rows.slice(0, 100)
+  },
+
+  async deleteInventory(uid, id) {
+    const { db } = requireDbAndUid(uid)
+    await deleteDoc(userDoc(db, uid, 'inventory_items', id))
+    return { deleted: true }
+  },
+
+  // ==================== IMPRESSÕES 3D ====================
+  async listPrintJobs(uid) {
+    const { db } = requireDbAndUid(uid)
+    const snap = await getDocs(userCol(db, uid, 'print_jobs'))
+    const jobs = snap.docs.map((s) => {
+      const d = s.data()
+      return {
+        id: s.id,
+        ...d,
+        filaments: Array.isArray(d.filaments) ? d.filaments : [],
+        inventory_items: Array.isArray(d.inventory_items) ? d.inventory_items : []
+      }
+    })
+    jobs.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    return jobs
+  },
+
+  async createPrintJob(uid, data) {
+    const { db } = requireDbAndUid(uid)
+    const now = nowIso()
+    const payload = {
+      title: String(data.title || 'Impressão 3D').trim(),
+      client_name: String(data.client_name || '').trim(),
+      file_name: String(data.file_name || '').trim(),
+      status: String(data.status || 'orcamento').trim(),
+      quantity: Math.max(1, Number(data.quantity) || 1),
+      print_time_minutes: Number(data.print_time_minutes) || 0,
+      total_weight_g: Number(data.total_weight_g) || 0,
+      filament_cost: Number(data.filament_cost) || 0,
+      energy_cost: Number(data.energy_cost) || 0,
+      supplies_cost: Number(data.supplies_cost) || 0,
+      extras_cost: Number(data.extras_cost) || 0,
+      paint_cost: Number(data.paint_cost) || 0,
+      total_cost: Number(data.total_cost) || 0,
+      suggested_price: Number(data.suggested_price) || 0,
+      profit_margin_pct: Number(data.profit_margin_pct) || 0,
+      filament_deducted: 0,
+      notes: String(data.notes || '').trim(),
+      filaments: Array.isArray(data.filaments) ? data.filaments : [],
+      inventory_items: Array.isArray(data.inventory_items) ? data.inventory_items : [],
+      created_at: now,
+      updated_at: now
+    }
+
+    const ref = await addDoc(userCol(db, uid, 'print_jobs'), payload)
+    let created = { id: ref.id, ...payload }
+    if (data.deductNow) {
+      created = await this.deductPrintJobFilaments(uid, ref.id)
+    }
+    return created
+  },
+
+  async updatePrintJobStatus(uid, id, status) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'print_jobs', id)
+    await updateDoc(ref, { status: String(status), updated_at: nowIso() })
+    const snap = await getDoc(ref)
+    return snap.exists() ? mapDoc(snap) : null
+  },
+
+  async deductPrintJobFilaments(uid, id) {
+    const { db } = requireDbAndUid(uid)
+    const jobRef = userDoc(db, uid, 'print_jobs', id)
+    const snap = await getDoc(jobRef)
+    if (!snap.exists()) throw new Error('Impressão não encontrada.')
+    const job = mapDoc(snap)
+    if (job.filament_deducted) return job
+
+    for (const f of job.filaments || []) {
+      const fid = f.filament_id || f.id
+      const grams = Number(f.weight_grams || f.grams || 0)
+      if (fid && grams > 0) {
+        try {
+          await this.adjustFilamentWeight(uid, fid, -grams, 'impressao', 'Baixa da impressão: ' + job.title, job.id)
+        } catch {
+          // filamento pode ter sido removido
+        }
+      }
+    }
+
+    for (const inv of job.inventory_items || []) {
+      const itemId = inv.inventory_item_id || inv.id
+      const qtyUsed = Number(inv.quantity_used || 0)
+      if (itemId && qtyUsed > 0) {
+        try {
+          await this.adjustInventory(uid, itemId, -qtyUsed, 'impressao', 'Uso na impressão: ' + job.title)
+        } catch {
+          // item pode ter sido removido
+        }
+      }
+    }
+
+    const updatedAt = nowIso()
+    await updateDoc(jobRef, { filament_deducted: 1, updated_at: updatedAt })
+    return { ...job, filament_deducted: 1, updated_at: updatedAt }
+  },
+
+  async restorePrintJobFilaments(uid, id) {
+    const { db } = requireDbAndUid(uid)
+    const jobRef = userDoc(db, uid, 'print_jobs', id)
+    const snap = await getDoc(jobRef)
+    if (!snap.exists()) throw new Error('Impressão não encontrada.')
+    const job = mapDoc(snap)
+    if (!job.filament_deducted) return job
+
+    for (const f of job.filaments || []) {
+      const fid = f.filament_id || f.id
+      const grams = Number(f.weight_grams || f.grams || 0)
+      if (fid && grams > 0) {
+        try {
+          await this.adjustFilamentWeight(uid, fid, grams, 'estorno', 'Estorno da impressão: ' + job.title, job.id)
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    for (const inv of job.inventory_items || []) {
+      const itemId = inv.inventory_item_id || inv.id
+      const qtyUsed = Number(inv.quantity_used || 0)
+      if (itemId && qtyUsed > 0) {
+        try {
+          await this.adjustInventory(uid, itemId, qtyUsed, 'estorno', 'Estorno da impressão: ' + job.title)
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const updatedAt = nowIso()
+    await updateDoc(jobRef, { filament_deducted: 0, updated_at: updatedAt })
+    return { ...job, filament_deducted: 0, updated_at: updatedAt }
+  },
+
+  async deletePrintJob(uid, id) {
+    const { db } = requireDbAndUid(uid)
+    await deleteDoc(userDoc(db, uid, 'print_jobs', id))
+    return { deleted: true }
+  },
+
+  // ==================== DASHBOARD & BACKUP ====================
+  async getDashboard(uid) {
+    const [energy, filaments, items, jobs] = await Promise.all([
+      this.getEnergy(uid),
+      this.listFilaments(uid, false),
+      this.listInventory(uid),
+      this.listPrintJobs(uid)
+    ])
+
+    const totalFilamentGrams = filaments.reduce((s, f) => s + (Number(f.remaining_weight_g) || 0), 0)
+    const totalFilamentValue = filaments.reduce(
+      (s, f) => s + ((Number(f.remaining_weight_g) || 0) / 1000) * (Number(f.price_per_kg) || 0),
+      0
+    )
+    const lowFilaments = filaments.filter((f) => (Number(f.remaining_weight_g) || 0) <= (Number(f.min_alert_g) || 0))
+    const lowItems = items.filter((i) => (Number(i.quantity) || 0) <= (Number(i.min_quantity) || 0))
+    const totalInventoryValue = items.reduce(
+      (s, i) => s + (Number(i.quantity) || 0) * (Number(i.unit_cost) || 0),
+      0
+    )
+
+    const completedJobs = jobs.filter((j) => j.status === 'concluido')
+    const activeJobs = jobs.filter((j) => j.status === 'fila' || j.status === 'imprimindo')
+    const totalRevenue = completedJobs.reduce((s, j) => s + (Number(j.suggested_price) || 0), 0)
+    const totalCost = completedJobs.reduce((s, j) => s + (Number(j.total_cost) || 0), 0)
+
+    return {
+      dbPath: 'Firebase Firestore (Nuvem)',
+      energy,
+      stats: {
+        filamentCount: filaments.length,
+        totalFilamentGrams,
+        totalFilamentValue,
+        lowFilamentCount: lowFilaments.length,
+        inventoryItemCount: items.length,
+        lowInventoryCount: lowItems.length,
+        totalInventoryValue,
+        totalJobs: jobs.length,
+        activeJobsCount: activeJobs.length,
+        completedJobsCount: completedJobs.length,
+        totalRevenue,
+        totalProfit: totalRevenue - totalCost
+      },
+      lowFilaments: lowFilaments.slice(0, 6),
+      lowItems: lowItems.slice(0, 6),
+      recentJobs: jobs.slice(0, 6)
+    }
+  },
+
+  async exportBackup(uid) {
+    const [energy, energyHistory, filaments, inventory, jobs] = await Promise.all([
+      this.getEnergy(uid),
+      this.listEnergyHistory(uid, 100),
+      this.listFilaments(uid, true),
+      this.listInventory(uid),
+      this.listPrintJobs(uid)
+    ])
+    const snapshot = {
+      app: 'MakerOps',
+      exportedAt: nowIso(),
+      source: 'firebase',
+      energy,
+      energyHistory,
+      filaments,
+      inventory,
+      jobs
+    }
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `makerops-cloud-backup-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return { canceled: false, filePath: a.download }
+  },
+
+  // Migra dados locais (SQLite) para a nuvem — NUNCA inclui bambu_settings / Access Code
+  async migrateLocalSnapshot(uid, { energy, filaments = [], inventory = [], jobs = [] }) {
+    const { db } = requireDbAndUid(uid)
+    let migrated = { energy: false, filaments: 0, inventory: 0, jobs: 0 }
+
+    if (energy) {
+      await setDoc(userDoc(db, uid, 'settings', 'energy'), { ...energy, id: 1, updated_at: nowIso() }, { merge: true })
+      migrated.energy = true
+    }
+
+    for (const f of filaments) {
+      const { id: localId, ...rest } = f
+      await setDoc(userDoc(db, uid, 'filaments', `local-${localId}`), { ...rest, updated_at: nowIso() }, { merge: true })
+      migrated.filaments += 1
+    }
+
+    for (const item of inventory) {
+      const { id: localId, ...rest } = item
+      await setDoc(userDoc(db, uid, 'inventory_items', `local-${localId}`), { ...rest, updated_at: nowIso() }, { merge: true })
+      migrated.inventory += 1
+    }
+
+    for (const job of jobs) {
+      const { id: localId, ...rest } = job
+      await setDoc(userDoc(db, uid, 'print_jobs', `local-${localId}`), { ...rest, updated_at: nowIso() }, { merge: true })
+      migrated.jobs += 1
+    }
+
+    return migrated
+  }
+}

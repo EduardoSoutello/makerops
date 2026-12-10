@@ -13,7 +13,9 @@ import {
   QrCode,
   Info,
   Menu,
-  X
+  X,
+  Cloud,
+  LogOut
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import EnergyPage from './pages/EnergyPage'
@@ -27,7 +29,9 @@ import Calculadora3DPage from './pages/Calculadora3DPage'
 import LabVectorizer from './components/LabVectorizer'
 import LabSvg3MF from './components/LabSvg3MF'
 import LabKeychain from './components/LabKeychain'
+import CloudAuthView from './components/CloudAuthView'
 import { dbClient } from './services/dbClient'
+import { subscribeAuth, logoutFirebase, isFirebaseConfigured } from './services/firebaseConfig'
 
 const NAV_GROUPS = [
   {
@@ -81,6 +85,10 @@ export default function App() {
   const [printerStatus, setPrinterStatus] = useState(null)
   const [detectedFiles, setDetectedFiles] = useState([])
   const [globalBanner, setGlobalBanner] = useState(null)
+  const [cloudUser, setCloudUser] = useState(null)
+  const [authReady, setAuthReady] = useState(!dbClient.isWebMode || !isFirebaseConfigured())
+  const [cloudModalOpen, setCloudModalOpen] = useState(false)
+  const [webPreviewBypass, setWebPreviewBypass] = useState(false)
 
   const reloadSharedDb = async () => {
     const [energy, fils, invs, pStatus] = await Promise.all([
@@ -95,6 +103,16 @@ export default function App() {
     if (pStatus) setPrinterStatus(pStatus)
     setRefreshSignal((s) => s + 1)
   }
+
+  useEffect(() => {
+    const unsubAuth = subscribeAuth((user) => {
+      dbClient.setCloudUser(user)
+      setCloudUser(user)
+      setAuthReady(true)
+      reloadSharedDb()
+    })
+    return () => unsubAuth()
+  }, [])
 
   useEffect(() => {
     reloadSharedDb()
@@ -210,10 +228,15 @@ export default function App() {
         </div>
 
         <nav className="tm-nav">
-          {NAV_GROUPS.map((group) => (
+          {NAV_GROUPS.map((group) => {
+            const visibleItems = dbClient.isWebMode
+              ? group.items.filter((it) => it.id !== 'bambu' && it.id !== 'mobile')
+              : group.items
+            if (visibleItems.length === 0) return null
+            return (
             <div key={group.title} className="tm-nav-group">
               <span className="tm-nav-group-title">{group.title}</span>
-              {group.items.map((item) => {
+              {visibleItems.map((item) => {
                 const Icon = item.icon
                 return (
                   <button
@@ -231,7 +254,8 @@ export default function App() {
                 )
               })}
             </div>
-          ))}
+            )
+          })}
         </nav>
 
         <div className="tm-sidebar-footer">
@@ -242,8 +266,37 @@ export default function App() {
               <strong>R$ {Number(energySettings?.calculated_kwh_price || 0.95).toFixed(4)}</strong>
             </span>
           </div>
+          {isFirebaseConfigured() && (dbClient.isElectron || cloudUser) && (
+            <button
+              type="button"
+              className="tm-btn tm-btn-sm tm-btn-secondary"
+              style={{ width: '100%', justifyContent: 'center', marginTop: 8, marginBottom: 6 }}
+              onClick={() => {
+                if (dbClient.isElectron) setCloudModalOpen(true)
+                else logoutFirebase()
+              }}
+            >
+              {dbClient.isElectron ? (
+                <>
+                  <Cloud size={14} />{' '}
+                  {dbClient.getStorageMode() === 'firebase' ? 'Nuvem Firebase' : 'Nuvem (SQLite Local)'}
+                </>
+              ) : (
+                <>
+                  <LogOut size={14} /> Sair ({cloudUser?.email?.split('@')[0]})
+                </>
+              )}
+            </button>
+          )}
           <small>
-            MakerOps • v1.0.0{dbClient.isRemoteLan ? ' • LAN' : ''}
+            MakerOps • v1.0.0
+            {dbClient.getStorageMode() === 'firebase'
+              ? ' • Cloud'
+              : dbClient.isRemoteLan
+                ? ' • LAN'
+                : dbClient.isWebMode
+                  ? ' • Web'
+                  : ''}
           </small>
         </div>
       </aside>
@@ -345,6 +398,16 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {cloudModalOpen && (
+        <CloudAuthView
+          mode="desktop-modal"
+          user={cloudUser}
+          storageMode={dbClient.getStorageMode()}
+          onClose={() => setCloudModalOpen(false)}
+          onAuthChanged={() => reloadSharedDb()}
+        />
+      )}
     </div>
   )
 }

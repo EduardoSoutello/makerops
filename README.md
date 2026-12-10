@@ -43,6 +43,19 @@ npm run dist        # Gera o instalador Windows (NSIS) em release/
 npm run dist:all    # Gera o instalador NSIS e o executável portátil em release/
 ```
 
+
+## Modo Nuvem (Firebase + Vercel — Opcional)
+
+O MakerOps funciona **100% offline com SQLite local por padrão** no Desktop. Se quiser sincronizar seus dados entre computador e celular de qualquer lugar (fora do Wi-Fi local), você pode ativar o modo **Firebase (Auth + Firestore)** e publicar a interface web na **Vercel**:
+
+1. Crie um projeto no [Firebase Console](https://console.firebase.google.com/).
+2. Ative **Authentication** (E-mail/Senha e/ou Google) e **Cloud Firestore**.
+3. Publique as regras de segurança contidas em [firestore.rules](./firestore.rules) (cada usuário acessa somente `users/{uid}/**`).
+4. Copie `.env.example` para `.env.local` (local) ou configure as mesmas variáveis `VITE_FIREBASE_*` em **Project Settings → Environment Variables** na Vercel.
+5. Em **Authentication → Settings → Authorized domains**, adicione o domínio publicado na Vercel.
+
+> **Segurança:** nunca commite `.env` ou `.env.local`. As configurações da impressora Bambu Lab (`printer_access_code`, executável e pasta monitorada) **nunca são enviadas ao Firebase** — permanecem 100% locais no computador via `safeStorage`.
+
 ## Licença
 
 Distribuído sob a licença **MIT**. Veja o arquivo [LICENSE](./LICENSE) para mais detalhes.

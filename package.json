@@ -17,6 +17,7 @@
     "dist:all": "vite build && electron-builder --win nsis portable"
   },
   "dependencies": {
+    "firebase": "^13.5.0",
     "imagetracerjs": "^1.2.6",
     "jszip": "^3.10.2",
     "lucide-react": "^0.475.0",
