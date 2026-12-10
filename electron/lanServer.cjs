@@ -58,6 +58,7 @@ class LanServer {
     this.running = false
     this.token = crypto.randomBytes(12).toString('hex')
     this.preferredIp = null
+    this.authFailures = new Map()
   }
 
   _buildRpcTable() {
@@ -91,19 +92,21 @@ class LanServer {
       restorePrintJobFilaments: (id) => db.restorePrintJobFilaments(id),
       deletePrintJob: (id) => db.deletePrintJob(id),
 
-      bambuGetSettings: () => db.getBambuSettings(),
-      bambuSaveSettings: (payload) => db.saveBambuSettings(payload),
+      bambuGetSettings: () => {
+        const cfg = db.getBambuSettings()
+        if (!cfg) return null
+        return {
+          ...cfg,
+          printer_access_code: '',
+          has_access_code: Boolean(cfg.printer_access_code)
+        }
+      },
       bambuGetPrinterStatus: () => (bambu ? bambu.getPrinterStatus() : { connected: false, state: 'DISCONNECTED' }),
       bambuListAmsLinks: () => db.listAmsSlotLinks(),
       bambuSetAmsLink: (slotKey, filamentId) => db.setAmsSlotLink(slotKey, filamentId),
       bambuListWatchFiles: () => {
         const cfg = db.getBambuSettings()
         return bambu && cfg?.watch_folder ? bambu.listWatchFolderFiles(cfg.watch_folder) : []
-      },
-      bambuOpenInStudio: (fileName, bytesArray) => {
-        if (!bambu) return { ok: false, error: 'Serviço Bambu indisponível.' }
-        const cfg = db.getBambuSettings()
-        return bambu.openInBambuStudio(fileName, bytesArray, cfg?.studio_exe_path || '')
       }
     }
   }
@@ -133,31 +136,80 @@ class LanServer {
     })
   }
 
+  _isValidToken(providedToken) {
+    const a = Buffer.from(String(providedToken || ''), 'utf8')
+    const b = Buffer.from(String(this.token || ''), 'utf8')
+    if (a.length === 0 || a.length !== b.length) return false
+    return crypto.timingSafeEqual(a, b)
+  }
+
+  _isRateLimited(ip) {
+    const key = String(ip || 'unknown')
+    const now = Date.now()
+    const entry = this.authFailures.get(key)
+    if (!entry || now - entry.windowStart > 60_000) return false
+    return entry.count >= 30
+  }
+
+  _recordAuthFailure(ip) {
+    const key = String(ip || 'unknown')
+    const now = Date.now()
+    const entry = this.authFailures.get(key)
+    if (!entry || now - entry.windowStart > 60_000) {
+      this.authFailures.set(key, { count: 1, windowStart: now })
+    } else {
+      entry.count += 1
+    }
+  }
+
+  _clearAuthFailure(ip) {
+    this.authFailures.delete(String(ip || 'unknown'))
+  }
+
   _sendJson(res, statusCode, payload) {
     const body = JSON.stringify(payload)
     res.writeHead(statusCode, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'SAMEORIGIN',
+      'Referrer-Policy': 'no-referrer'
     })
     res.end(body)
   }
 
   async _handleRequest(req, res) {
-    const urlObj = new URL(req.url || '/', 'http://localhost')
-    const pathname = decodeURIComponent(urlObj.pathname)
+    let urlObj
+    let pathname
+    try {
+      urlObj = new URL(req.url || '/', 'http://localhost')
+      pathname = decodeURIComponent(urlObj.pathname)
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+      return res.end('Bad Request')
+    }
 
     if (pathname === '/api/health' && req.method === 'GET') {
       return this._sendJson(res, 200, { ok: true, app: 'MakerOps', version: '1.0.0' })
     }
 
     if (pathname === '/api/rpc' && req.method === 'POST') {
+      const clientIp = req.socket?.remoteAddress || 'unknown'
+      if (this._isRateLimited(clientIp)) {
+        return this._sendJson(res, 429, {
+          ok: false,
+          error: 'Muitas tentativas inválidas. Aguarde 1 minuto e tente novamente.'
+        })
+      }
       const providedToken = req.headers['x-makerops-token'] || urlObj.searchParams.get('token') || ''
-      if (providedToken !== this.token) {
+      if (!this._isValidToken(providedToken)) {
+        this._recordAuthFailure(clientIp)
         return this._sendJson(res, 401, {
           ok: false,
           error: 'Token inválido ou expirado. Escaneie novamente o QR Code no MakerOps do computador.'
         })
       }
+      this._clearAuthFailure(clientIp)
 
       try {
         const body = await this._readJsonBody(req)
@@ -188,8 +240,9 @@ class LanServer {
     const resolvedDist = path.resolve(this.distDir)
     let targetPath = path.resolve(resolvedDist, relPath)
 
-    if (!targetPath.startsWith(resolvedDist)) {
-      res.writeHead(403)
+    const distPrefix = resolvedDist.endsWith(path.sep) ? resolvedDist : resolvedDist + path.sep
+    if (targetPath !== resolvedDist && !targetPath.startsWith(distPrefix)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
       return res.end('Forbidden')
     }
 
@@ -209,7 +262,10 @@ class LanServer {
       res.writeHead(200, {
         'Content-Type': contentType,
         'Content-Length': content.length,
-        'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600'
+        'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'SAMEORIGIN',
+        'Referrer-Policy': 'no-referrer'
       })
       if (req.method === 'HEAD') return res.end()
       res.end(content)

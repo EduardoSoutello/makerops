@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { TentakDatabase } = require('./database.cjs')
@@ -37,6 +37,53 @@ function resolveDatabasePath() {
     return path.join(baseDir, 'makerops.sqlite')
   } catch {
     return path.join(app.getPath('userData'), 'makerops.sqlite')
+  }
+}
+
+function encryptAccessCode(plain) {
+  const raw = String(plain || '').trim()
+  if (!raw) return ''
+  if (raw.startsWith('enc:')) return raw
+  try {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      return 'enc:' + safeStorage.encryptString(raw).toString('base64')
+    }
+  } catch {
+    // fallback se safeStorage não estiver disponível no ambiente
+  }
+  return raw
+}
+
+function decryptAccessCode(stored) {
+  const raw = String(stored || '').trim()
+  if (!raw) return ''
+  if (!raw.startsWith('enc:')) return raw
+  try {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(Buffer.from(raw.slice(4), 'base64'))
+    }
+  } catch {
+    return ''
+  }
+  return ''
+}
+
+function maskBambuSettings(cfg) {
+  if (!cfg) return null
+  return {
+    ...cfg,
+    printer_access_code: '',
+    has_access_code: Boolean(cfg.printer_access_code),
+    detected_exe_path: bambu ? bambu.detectBambuStudioExe(cfg.studio_exe_path || '') : ''
+  }
+}
+
+function isAllowedExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''))
+    return parsed.protocol === 'https:' || parsed.protocol === 'mailto:'
+  } catch {
+    return false
   }
 }
 
@@ -84,7 +131,11 @@ async function initDatabase() {
 }
 
 function startBambuMqtt(cfg) {
-  return bambu.connectPrinter(cfg, {
+  const resolvedCfg = {
+    ...cfg,
+    printer_access_code: decryptAccessCode(cfg?.printer_access_code)
+  }
+  return bambu.connectPrinter(resolvedCfg, {
     onStatus: (status) => {
       sendToRenderer('bambu:printerStatus', status)
     },
@@ -178,15 +229,18 @@ function registerIpcHandlers() {
 
   // ==================== BAMBU STUDIO & LAN MQTT ====================
   ipcMain.handle('bambu:getSettings', () => {
-    const cfg = db.getBambuSettings()
-    return {
-      ...cfg,
-      detected_exe_path: bambu.detectBambuStudioExe(cfg?.studio_exe_path || '')
-    }
+    return maskBambuSettings(db.getBambuSettings())
   })
 
   ipcMain.handle('bambu:saveSettings', (_e, payload) => {
-    const saved = db.saveBambuSettings(payload)
+    const current = db.getBambuSettings() || {}
+    const incomingCode = String(payload?.printer_access_code || '').trim()
+    const nextCode = payload?.clear_access_code
+      ? ''
+      : incomingCode
+        ? encryptAccessCode(incomingCode)
+        : current.printer_access_code || ''
+    const saved = db.saveBambuSettings({ ...payload, printer_access_code: nextCode })
     if (saved.watch_enabled && saved.watch_folder) {
       bambu.startWatchFolder(saved.watch_folder, (fileInfo) => {
         sendToRenderer('bambu:fileDetected', fileInfo)
@@ -194,10 +248,7 @@ function registerIpcHandlers() {
     } else {
       bambu.stopWatchFolder()
     }
-    return {
-      ...saved,
-      detected_exe_path: bambu.detectBambuStudioExe(saved.studio_exe_path || '')
-    }
+    return maskBambuSettings(saved)
   })
 
   ipcMain.handle('bambu:selectStudioExe', async () => {
@@ -226,7 +277,8 @@ function registerIpcHandlers() {
 
   ipcMain.handle('bambu:openExistingInStudio', (_e, filePath) => {
     const cfg = db.getBambuSettings()
-    return bambu.openExistingFileInStudio(filePath, cfg?.studio_exe_path || '')
+    const allowedFolders = [cfg?.watch_folder, path.join(bambu.dataDir, 'exports')].filter(Boolean)
+    return bambu.openExistingFileInStudio(filePath, cfg?.studio_exe_path || '', allowedFolders)
   })
 
   ipcMain.handle('bambu:listWatchFiles', () => {
@@ -235,11 +287,24 @@ function registerIpcHandlers() {
   })
 
   ipcMain.handle('bambu:readLocalFile', (_e, fullPath) => {
-    return bambu.readLocalFileBase64(fullPath)
+    const cfg = db.getBambuSettings()
+    return bambu.readLocalFileBase64(fullPath, [cfg?.watch_folder].filter(Boolean))
   })
 
   ipcMain.handle('bambu:connectPrinter', (_e, overrideCfg) => {
-    const cfg = overrideCfg ? db.saveBambuSettings(overrideCfg) : db.getBambuSettings()
+    let cfg
+    if (overrideCfg) {
+      const current = db.getBambuSettings() || {}
+      const incomingCode = String(overrideCfg.printer_access_code || '').trim()
+      const nextCode = overrideCfg.clear_access_code
+        ? ''
+        : incomingCode
+          ? encryptAccessCode(incomingCode)
+          : current.printer_access_code || ''
+      cfg = db.saveBambuSettings({ ...overrideCfg, printer_access_code: nextCode })
+    } else {
+      cfg = db.getBambuSettings()
+    }
     return startBambuMqtt(cfg)
   })
 
@@ -306,11 +371,31 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true
     }
   })
 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url)) {
+      shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+
   const devUrl = process.env.VITE_DEV_SERVER_URL
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const isAllowedLocal = devUrl
+      ? targetUrl.startsWith(devUrl)
+      : targetUrl.startsWith('file://')
+    if (!isAllowedLocal) {
+      event.preventDefault()
+      if (isAllowedExternalUrl(targetUrl)) {
+        shell.openExternal(targetUrl)
+      }
+    }
+  })
+
   if (devUrl) {
     mainWindow.loadURL(devUrl)
   } else {

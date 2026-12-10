@@ -37,6 +37,21 @@ class BambuService {
     }
   }
 
+  _isPathInsideFolder(filePath, folderPath) {
+    if (!filePath || !folderPath) return false
+    const resolvedFile = path.resolve(String(filePath))
+    const resolvedFolder = path.resolve(String(folderPath))
+    const a = process.platform === 'win32' ? resolvedFile.toLowerCase() : resolvedFile
+    const b = process.platform === 'win32' ? resolvedFolder.toLowerCase() : resolvedFolder
+    const prefix = b.endsWith(path.sep) ? b : b + path.sep
+    return a.startsWith(prefix)
+  }
+
+  _hasAllowed3DExtension(filePath) {
+    const ext = path.extname(String(filePath || '')).toLowerCase()
+    return ext === '.3mf' || ext === '.gcode'
+  }
+
   detectBambuStudioExe(preferredPath = '') {
     if (preferredPath && fs.existsSync(preferredPath)) return preferredPath
     for (const candidate of DEFAULT_BAMBU_PATHS) {
@@ -59,7 +74,7 @@ class BambuService {
       fs.mkdirSync(exportsDir, { recursive: true })
     }
 
-    const safeName = String(fileName || 'modelo-makerops.3mf').replace(/[<>:"/\\|?*]+/g, '_')
+    const safeName = path.basename(String(fileName || 'modelo-makerops.3mf')).replace(/[<>:"/\\|?*]+/g, '_')
     const finalName = safeName.toLowerCase().endsWith('.3mf') ? safeName : `${safeName}.3mf`
     const targetPath = path.join(exportsDir, finalName)
 
@@ -75,17 +90,25 @@ class BambuService {
     return { ok: true, filePath: targetPath, exePath }
   }
 
-  openExistingFileInStudio(filePath, preferredExePath = '') {
+  openExistingFileInStudio(filePath, preferredExePath = '', allowedFolders = []) {
     const exePath = this.detectBambuStudioExe(preferredExePath)
     if (!exePath) {
       return { ok: false, error: 'Executável do Bambu Studio não encontrado.' }
     }
-    if (!filePath || !fs.existsSync(filePath)) {
+    if (!filePath || !this._hasAllowed3DExtension(filePath)) {
+      return { ok: false, error: 'Tipo de arquivo não permitido. Apenas .3mf e .gcode são aceitos.' }
+    }
+    const folders = (Array.isArray(allowedFolders) ? allowedFolders : [allowedFolders]).filter(Boolean)
+    if (folders.length === 0 || !folders.some((dir) => this._isPathInsideFolder(filePath, dir))) {
+      return { ok: false, error: 'Acesso negado: o arquivo precisa estar dentro da pasta monitorada ou de exportação.' }
+    }
+    const resolved = path.resolve(filePath)
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
       return { ok: false, error: 'Arquivo não encontrado no disco.' }
     }
-    const child = spawn(exePath, [filePath], { detached: true, stdio: 'ignore' })
+    const child = spawn(exePath, [resolved], { detached: true, stdio: 'ignore' })
     child.unref()
-    return { ok: true, filePath, exePath }
+    return { ok: true, filePath: resolved, exePath }
   }
 
   // ==================== PASTA MONITORADA ====================
@@ -172,17 +195,28 @@ class BambuService {
     }
   }
 
-  readLocalFileBase64(fullPath) {
-    if (!fullPath || !fs.existsSync(fullPath)) {
+  readLocalFileBase64(fullPath, allowedFolders = []) {
+    if (!fullPath || !this._hasAllowed3DExtension(fullPath)) {
+      return { ok: false, error: 'Tipo de arquivo não permitido. Apenas .3mf e .gcode são aceitos.' }
+    }
+    const folders = (Array.isArray(allowedFolders) ? allowedFolders : [allowedFolders]).filter(Boolean)
+    if (folders.length === 0 || !folders.some((dir) => this._isPathInsideFolder(fullPath, dir))) {
+      return { ok: false, error: 'Acesso negado: o arquivo precisa estar dentro da pasta monitorada.' }
+    }
+    const resolved = path.resolve(fullPath)
+    if (!fs.existsSync(resolved)) {
       return { ok: false, error: 'Arquivo não encontrado.' }
     }
-    const stat = fs.statSync(fullPath)
+    const stat = fs.statSync(resolved)
+    if (!stat.isFile()) {
+      return { ok: false, error: 'Caminho informado não é um arquivo válido.' }
+    }
     return {
       ok: true,
-      fileName: path.basename(fullPath),
-      fullPath,
+      fileName: path.basename(resolved),
+      fullPath: resolved,
       sizeBytes: stat.size,
-      contentBase64: fs.readFileSync(fullPath).toString('base64')
+      contentBase64: fs.readFileSync(resolved).toString('base64')
     }
   }
 

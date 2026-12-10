@@ -578,10 +578,18 @@ export default function LabVectorizer({ onSendTo3mf, onSendToKeychain, initialSv
                     <p>Vetorizando traçado em tempo real...</p>
                   </div>
                 ) : svgOutput ? (
-                  <div
-                    className={`lab-rendered-svg preview-${previewMode}`}
-                    dangerouslySetInnerHTML={{ __html: svgOutput }}
-                  />
+                  <div className={`lab-rendered-svg preview-${previewMode}`}>
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                        previewMode === 'cyan'
+                          ? svgOutput.replace(/fill="(rgb\(0,0,0\)|#000000|#000)"/gi, 'fill="#00f0ff"')
+                          : previewMode === 'white'
+                            ? svgOutput.replace(/fill="(rgb\(0,0,0\)|#000000|#000)"/gi, 'fill="#f8fafc"')
+                            : svgOutput
+                      )}`}
+                      alt="Prévia do vetor SVG"
+                    />
+                  </div>
                 ) : (
                   <div className="lab-empty-preview">
                     <i className="fa-solid fa-arrow-up-from-bracket"></i>

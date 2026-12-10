@@ -33,6 +33,7 @@ export default function BambuPage({
   })
   const [folderFiles, setFolderFiles] = useState([])
   const [amsLinks, setAmsLinks] = useState([])
+  const [hasAccessCode, setHasAccessCode] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
 
@@ -50,10 +51,11 @@ export default function BambuPage({
         printer_name: cfg.printer_name || 'Bambu Lab',
         printer_ip: cfg.printer_ip || '',
         printer_serial: cfg.printer_serial || '',
-        printer_access_code: cfg.printer_access_code || '',
+        printer_access_code: '',
         auto_connect: cfg.auto_connect ? 1 : 0,
         auto_deduct_on_finish: cfg.auto_deduct_on_finish !== undefined ? (cfg.auto_deduct_on_finish ? 1 : 0) : 1
       })
+      setHasAccessCode(Boolean(cfg.has_access_code))
     }
     setFolderFiles(files || [])
     setAmsLinks(links || [])
@@ -325,7 +327,7 @@ export default function BambuPage({
                 type="password"
                 value={form.printer_access_code}
                 onChange={(e) => setForm({ ...form, printer_access_code: e.target.value })}
-                placeholder="8 dígitos na tela da impressora"
+                placeholder={hasAccessCode ? "•••••••• (salvo — deixe vazio para manter)" : "8 dígitos na tela da impressora"}
               />
             </div>
           </div>

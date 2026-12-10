@@ -156,7 +156,9 @@ export const dbClient = {
   bambuGetSettings: () =>
     isElectron ? window.tentakDB.bambuGetSettings() : callLanRpc('bambuGetSettings', [], null),
   bambuSaveSettings: (payload) =>
-    isElectron ? window.tentakDB.bambuSaveSettings(payload) : callLanRpc('bambuSaveSettings', [payload], payload),
+    isElectron
+      ? window.tentakDB.bambuSaveSettings(payload)
+      : Promise.resolve({ ...payload, error: 'Alteração de configurações Bambu disponível apenas no computador.' }),
   bambuSelectStudioExe: () =>
     isElectron ? window.tentakDB.bambuSelectStudioExe() : Promise.resolve({ canceled: true }),
   bambuSelectWatchFolder: () =>
@@ -164,7 +166,7 @@ export const dbClient = {
   bambuOpenInStudio: (fileName, bytes) =>
     isElectron
       ? window.tentakDB.bambuOpenInStudio(fileName, bytes)
-      : callLanRpc('bambuOpenInStudio', [fileName, Array.from(bytes || [])], {
+      : Promise.resolve({
           ok: false,
           error: 'Abra o MakerOps no computador para enviar ao Bambu Studio.'
         }),

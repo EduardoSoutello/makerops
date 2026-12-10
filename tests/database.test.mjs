@@ -251,3 +251,78 @@ test('Servidor LAN + QR Code: autentica por token, executa RPC no SQLite e gera 
   await srv.stop()
   fs.rmSync(tmpFile, { force: true })
 })
+
+test('Segurança LAN e BambuService: bloqueia RCE via LAN, mascara Access Code, valida path traversal e watch_folder', async () => {
+  const { LanServer } = require('../electron/lanServer.cjs')
+  const { BambuService } = require('../electron/bambuService.cjs')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'makerops-sec-'))
+  const tmpDb = path.join(tmpDir, 'test.sqlite')
+  const watchDir = path.join(tmpDir, 'watch')
+  const outsideFile = path.join(tmpDir, 'secret.txt')
+  const valid3mf = path.join(watchDir, 'peca.3mf')
+  const badExtInWatch = path.join(watchDir, 'nota.txt')
+
+  fs.mkdirSync(watchDir, { recursive: true })
+  fs.writeFileSync(outsideFile, 'segredo')
+  fs.writeFileSync(valid3mf, 'PK-fake-3mf')
+  fs.writeFileSync(badExtInWatch, 'texto')
+
+  const wasmFile = path.resolve('node_modules/sql.js/dist/sql-wasm.wasm')
+  const db = new TentakDatabase(tmpDb, wasmFile)
+  await db.init()
+  db.saveBambuSettings({
+    printer_ip: '192.168.0.50',
+    printer_serial: 'TESTSERIAL',
+    printer_access_code: '12345678',
+    watch_folder: watchDir
+  })
+
+  const bambu = new BambuService(tmpDir)
+  // 1. BambuService bloqueia leitura fora da watch_folder e extensões não permitidas
+  const blockedOutside = bambu.readLocalFileBase64(outsideFile, [watchDir])
+  assert.equal(blockedOutside.ok, false)
+  const blockedExt = bambu.readLocalFileBase64(badExtInWatch, [watchDir])
+  assert.equal(blockedExt.ok, false)
+  const allowedInside = bambu.readLocalFileBase64(valid3mf, [watchDir])
+  assert.equal(allowedInside.ok, true)
+  assert.equal(allowedInside.fileName, 'peca.3mf')
+
+  // 2. Servidor LAN bloqueia bambuSaveSettings e bambuOpenInStudio, mascara Access Code e bloqueia URL malformada
+  const srv = new LanServer({
+    distDir: path.resolve('dist'),
+    getDb: () => db,
+    getBambu: () => bambu
+  })
+  const status = await srv.start(3967)
+  const base = `http://127.0.0.1:${status.port}`
+
+  const saveBlocked = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-makerops-token': status.token },
+    body: JSON.stringify({ method: 'bambuSaveSettings', args: [{ studio_exe_path: 'cmd.exe' }] })
+  })
+  assert.equal(saveBlocked.status, 404)
+
+  const openBlocked = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-makerops-token': status.token },
+    body: JSON.stringify({ method: 'bambuOpenInStudio', args: ['x.3mf', [1, 2, 3]] })
+  })
+  assert.equal(openBlocked.status, 404)
+
+  const cfgRes = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-makerops-token': status.token },
+    body: JSON.stringify({ method: 'bambuGetSettings', args: [] })
+  })
+  const cfgJson = await cfgRes.json()
+  assert.equal(cfgRes.status, 200)
+  assert.equal(cfgJson.data.printer_access_code, '')
+  assert.equal(cfgJson.data.has_access_code, true)
+
+  const badUrlRes = await fetch(`${base}/%E0%A4%A`)
+  assert.equal(badUrlRes.status, 400)
+
+  await srv.stop()
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})
