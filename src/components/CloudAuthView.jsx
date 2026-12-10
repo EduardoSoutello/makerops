@@ -139,6 +139,9 @@ export default function CloudAuthView({
       } else {
         await loginWithEmail(email, password)
       }
+      if (dbClient.isElectron) {
+        dbClient.setDesktopStorageMode('firebase')
+      }
       if (onAuthChanged) onAuthChanged()
     } catch (err) {
       const code = err?.code || ''
@@ -160,6 +163,9 @@ export default function CloudAuthView({
     setLoading(true)
     try {
       await loginWithGoogle()
+      if (dbClient.isElectron) {
+        dbClient.setDesktopStorageMode('firebase')
+      }
       if (onAuthChanged) onAuthChanged()
     } catch (err) {
       setError(err?.message || 'Não foi possível entrar com o Google.')

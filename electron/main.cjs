@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron')
+const http = require('http')
 const path = require('path')
 const fs = require('fs')
 const { TentakDatabase } = require('./database.cjs')
@@ -9,6 +10,24 @@ let mainWindow = null
 let db = null
 let bambu = null
 let lanServer = null
+let desktopUiServer = null
+let desktopUiOrigin = null
+
+const DESKTOP_MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm'
+}
 
 function resolveWasmPath() {
   const unpacked = path.join(
@@ -85,6 +104,77 @@ function isAllowedExternalUrl(rawUrl) {
   } catch {
     return false
   }
+}
+
+function isFirebaseAuthPopupUrl(rawUrl) {
+  const raw = String(rawUrl || '').trim()
+  if (!raw || raw === 'about:blank') return true
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase()
+    if (host.endsWith('.firebaseapp.com') && parsed.pathname.startsWith('/__/auth/')) return true
+    if (host === 'accounts.google.com') return true
+    if (host.endsWith('.google.com') && (parsed.pathname.startsWith('/o/oauth2') || parsed.pathname.startsWith('/signin'))) {
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+function startDesktopUiServer(distDir, preferredPort = 3948) {
+  const rootDir = path.resolve(distDir)
+  const server = http.createServer((req, res) => {
+    try {
+      const reqUrl = new URL(req.url || '/', 'http://localhost')
+      let pathname = decodeURIComponent(reqUrl.pathname || '/')
+      if (pathname === '/') pathname = '/index.html'
+      const normalized = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '')
+      let filePath = path.resolve(rootDir, '.' + path.sep + normalized)
+      if (!filePath.startsWith(rootDir + path.sep) && filePath !== rootDir) {
+        res.writeHead(403)
+        res.end('Forbidden')
+        return
+      }
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(rootDir, 'index.html')
+      }
+      const ext = path.extname(filePath).toLowerCase()
+      const contentType = DESKTOP_MIME_TYPES[ext] || 'application/octet-stream'
+      const content = fs.readFileSync(filePath)
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff'
+      })
+      res.end(content)
+    } catch {
+      res.writeHead(500)
+      res.end('Internal Error')
+    }
+  })
+
+  return new Promise((resolve, reject) => {
+    const tryListen = (port) => {
+      server.once('error', (err) => {
+        if (err && err.code === 'EADDRINUSE' && port !== 0) {
+          tryListen(0)
+        } else {
+          reject(err)
+        }
+      })
+      server.listen(port, '127.0.0.1', () => {
+        const addr = server.address()
+        const activePort = typeof addr === 'object' && addr ? addr.port : port
+        desktopUiServer = server
+        desktopUiOrigin = `http://localhost:${activePort}`
+        resolve(desktopUiOrigin)
+      })
+    }
+    tryListen(preferredPort)
+  })
 }
 
 function sendToRenderer(channel, payload) {
@@ -377,6 +467,21 @@ function createWindow() {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isFirebaseAuthPopupUrl(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          autoHideMenuBar: true,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true
+          }
+        }
+      }
+    }
     if (isAllowedExternalUrl(url)) {
       shell.openExternal(url)
     }
@@ -384,9 +489,10 @@ function createWindow() {
   })
 
   const devUrl = process.env.VITE_DEV_SERVER_URL
+  const appOrigin = devUrl || desktopUiOrigin
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    const isAllowedLocal = devUrl
-      ? targetUrl.startsWith(devUrl)
+    const isAllowedLocal = appOrigin
+      ? targetUrl.startsWith(appOrigin)
       : targetUrl.startsWith('file://')
     if (!isAllowedLocal) {
       event.preventDefault()
@@ -398,6 +504,8 @@ function createWindow() {
 
   if (devUrl) {
     mainWindow.loadURL(devUrl)
+  } else if (desktopUiOrigin) {
+    mainWindow.loadURL(desktopUiOrigin)
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
   }
@@ -405,6 +513,13 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   await initDatabase()
+  if (!process.env.VITE_DEV_SERVER_URL) {
+    try {
+      await startDesktopUiServer(path.join(__dirname, '..', 'dist'), 3948)
+    } catch (err) {
+      console.warn('Servidor HTTP local da UI não iniciado, usando fallback file://:', err?.message)
+    }
+  }
   registerIpcHandlers()
   createWindow()
 
@@ -414,6 +529,14 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
+  if (desktopUiServer) {
+    try {
+      desktopUiServer.close()
+    } catch {
+      // ignore
+    }
+    desktopUiServer = null
+  }
   if (lanServer) {
     lanServer.stop().catch(() => {})
   }
