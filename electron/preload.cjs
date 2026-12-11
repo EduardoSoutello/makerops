@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('tentakDB', {
   adjustInventory: (id, delta, type, notes) =>
     ipcRenderer.invoke('db:adjustInventory', id, delta, type, notes),
   restockInventory: (id, data) => ipcRenderer.invoke('db:restockInventory', id, data),
-  listInventoryMovements: (itemId) => ipcRenderer.invoke('db:listInventoryMovements', itemId),
+  listInventoryMovements: (itemId, limit) => ipcRenderer.invoke('db:listInventoryMovements', itemId, limit),
   deleteInventory: (id) => ipcRenderer.invoke('db:deleteInventory', id),
 
   lanGetStatus: () => ipcRenderer.invoke('lan:getStatus'),

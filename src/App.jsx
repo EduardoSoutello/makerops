@@ -16,7 +16,8 @@ import {
   X,
   Cloud,
   Users,
-  LogOut
+  LogOut,
+  History
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import EnergyPage from './pages/EnergyPage'
@@ -24,6 +25,7 @@ import FilamentsPage from './pages/FilamentsPage'
 import InventoryPage from './pages/InventoryPage'
 import PrintJobsPage from './pages/PrintJobsPage'
 import BambuPage from './pages/BambuPage'
+import StockHistoryPage from './pages/StockHistoryPage'
 import MobileAccessPage from './pages/MobileAccessPage'
 import AboutPage from './pages/AboutPage'
 import Calculadora3DPage from './pages/Calculadora3DPage'
@@ -43,6 +45,7 @@ const NAV_GROUPS = [
       { id: 'filaments', label: 'Filamentos (g)', icon: Disc3 },
       { id: 'inventory', label: 'Estoque Geral', icon: Package },
       { id: 'jobs', label: 'Impressões 3D', icon: Printer },
+      { id: 'history', label: 'Histórico de Saídas', icon: History },
       { id: 'bambu', label: 'Bambu Studio & Lab', icon: Cpu }
     ]
   },
@@ -143,9 +146,9 @@ export default function App() {
 
     const unsubFinished = dbClient.onBambuPrintFinished(async ({ status, autoDeductEnabled }) => {
       let bannerText = `Impressão "${status?.jobName || '3D'}" concluída na Bambu Lab!`
-      let needsManualAmsDeduct = false
+      let didAutoDeduct = false
 
-      if (autoDeductEnabled) {
+      if (autoDeductEnabled !== false) {
         try {
           const jobs = (await dbClient.listPrintJobs()) || []
           const jobNameLower = String(status?.jobName || '').toLowerCase()
@@ -163,40 +166,46 @@ export default function App() {
           if (match) {
             await dbClient.updatePrintJobStatus(match.id, 'concluido')
             await dbClient.deductPrintJobFilaments(match.id)
-            bannerText = `Impressão concluída na Bambu Lab! Baixa automática aplicada em "${match.title}".`
+            didAutoDeduct = true
+            bannerText = `Baixa automática realizada em "${match.title}" (impressão concluída na Bambu Lab).`
           } else {
-            const estimates = Array.isArray(status?.amsUsageEstimate) ? status.amsUsageEstimate : []
+            const autoSlots =
+              Array.isArray(status?.autoUsageSlots) && status.autoUsageSlots.length > 0
+                ? status.autoUsageSlots
+                : Array.isArray(status?.amsUsageEstimate)
+                  ? status.amsUsageEstimate
+                  : []
             const links = (await dbClient.bambuListAmsLinks()) || []
             const deductedSlots = []
-            for (const est of estimates) {
+            for (const est of autoSlots) {
               const link = links.find((l) => String(l.slot_key) === String(est.slotKey) && l.filament_id)
-              if (link && est.grams > 0) {
+              if (link && Number(est.grams) > 0) {
                 await dbClient.adjustFilamentWeight(
                   link.filament_id,
-                  -est.grams,
+                  -Number(est.grams),
                   'uso_impressao',
-                  `Baixa automática AMS (${est.label}) — ${status?.jobName || 'Impressão 3D'}`
+                  `Baixa automática AMS (${est.label} • ${est.source || 'Bambu Lab'}) — ${status?.jobName || 'Impressão 3D'}`
                 )
-                deductedSlots.push(`${est.label}: -${est.grams}g`)
+                deductedSlots.push(`${link.filament_name || est.label}: -${Number(est.grams).toFixed(1)}g`)
               }
             }
             if (deductedSlots.length > 0) {
-              bannerText = `Impressão concluída na Bambu Lab! Baixa automática via AMS: ${deductedSlots.join(', ')}.`
-            } else {
-              needsManualAmsDeduct = true
+              didAutoDeduct = true
+              bannerText = `Baixa automática aplicada (${status?.jobName || 'Impressão 3D'}): ${deductedSlots.join(', ')}.`
             }
           }
         } catch (err) {
           console.error('Erro ao aplicar baixa automática:', err)
-          needsManualAmsDeduct = true
         }
       }
 
       await reloadSharedDb()
-      setGlobalBanner({
-        type: needsManualAmsDeduct ? 'finish-ams' : 'finish',
-        text: bannerText
-      })
+      if (didAutoDeduct) {
+        setGlobalBanner({
+          type: 'finish-history',
+          text: bannerText
+        })
+      }
     })
 
     const unsubLan = dbClient.onLanDataChanged(() => {
@@ -422,16 +431,16 @@ export default function App() {
                   Abrir na Calculadora 3D
                 </button>
               )}
-              {globalBanner.type === 'finish-ams' && (
+              {globalBanner.type === 'finish-history' && (
                 <button
                   type="button"
                   className="tm-btn tm-btn-sm tm-btn-primary"
                   onClick={() => {
-                    navigateTab('bambu')
+                    navigateTab('history')
                     setGlobalBanner(null)
                   }}
                 >
-                  Registrar consumo no AMS
+                  Ver Histórico de Saídas
                 </button>
               )}
               <button
@@ -456,6 +465,8 @@ export default function App() {
         {activeTab === 'inventory' && <InventoryPage onChanged={reloadSharedDb} />}
 
         {activeTab === 'jobs' && <PrintJobsPage onChanged={reloadSharedDb} />}
+
+        {activeTab === 'history' && <StockHistoryPage refreshSignal={refreshSignal} />}
 
         {activeTab === 'bambu' && (
           <BambuPage

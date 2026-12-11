@@ -638,10 +638,23 @@ class TentakDatabase {
     return this._get('SELECT * FROM inventory_items WHERE id = ?', [Number(id)])
   }
 
-  listInventoryMovements(itemId) {
+  listInventoryMovements(itemId = null, limit = 150) {
+    if (itemId) {
+      return this._all(
+        `SELECT m.*, i.name AS item_name, i.unit
+         FROM inventory_movements m
+         LEFT JOIN inventory_items i ON i.id = m.item_id
+         WHERE m.item_id = ?
+         ORDER BY m.id DESC LIMIT ?`,
+        [Number(itemId), Number(limit) || 100]
+      )
+    }
     return this._all(
-      'SELECT * FROM inventory_movements WHERE item_id = ? ORDER BY id DESC LIMIT 100',
-      [Number(itemId)]
+      `SELECT m.*, i.name AS item_name, i.unit
+       FROM inventory_movements m
+       LEFT JOIN inventory_items i ON i.id = m.item_id
+       ORDER BY m.id DESC LIMIT ?`,
+      [Number(limit) || 150]
     )
   }
 

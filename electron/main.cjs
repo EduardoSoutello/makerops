@@ -283,7 +283,7 @@ function registerIpcHandlers() {
     db.adjustInventoryQuantity(id, delta, type, notes)
   )
   ipcMain.handle('db:restockInventory', (_e, id, data) => db.restockInventoryItem(id, data))
-  ipcMain.handle('db:listInventoryMovements', (_e, itemId) => db.listInventoryMovements(itemId))
+  ipcMain.handle('db:listInventoryMovements', (_e, itemId, limit) => db.listInventoryMovements(itemId, limit))
   ipcMain.handle('db:deleteInventory', (_e, id) => db.deleteInventoryItem(id))
 
   // Impressões & Orçamentos

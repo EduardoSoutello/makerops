@@ -326,3 +326,48 @@ test('Segurança LAN e BambuService: bloqueia RCE via LAN, mascara Access Code, 
   await srv.stop()
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
+
+
+test('BambuService extrai gramas exatos de 3MF/GCODE com amsMapping e historico geral de estoque', async () => {
+  const JSZip = (await import('jszip')).default
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tentak-ams-auto-'))
+  const { BambuService } = require('../electron/bambuService.cjs')
+  const db = new TentakDatabase(path.join(tmpDir, 'test.sqlite'))
+  await db.init()
+  const bambu = new BambuService(tmpDir)
+
+  // 1) 3MF com slice_info.config e amsMapping [2, 0] (filamento 1 no slot 3, filamento 2 no slot 1)
+  const zip = new JSZip()
+  zip.file(
+    'Metadata/slice_info.config',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <plate>
+    <filament id="1" type="PLA" color="#000000" used_m="10.5" used_g="31.4" />
+    <filament id="2" type="PETG" color="#FFFFFF" used_m="4.2" used_g="12.6" />
+  </plate>
+</config>`
+  )
+  const zipBuf = await zip.generateAsync({ type: 'nodebuffer' })
+  const usage3mf = await bambu.extractUsageFromBuffer(zipBuf, 'chaveiro.3mf', [2, 0], null, '3MF da Bambu Lab')
+  assert.equal(usage3mf.length, 2)
+  assert.equal(usage3mf[0].slotKey, '0-2')
+  assert.equal(usage3mf[0].grams, 31.4)
+  assert.equal(usage3mf[1].slotKey, '0-0')
+  assert.equal(usage3mf[1].grams, 12.6)
+
+  // 2) GCODE simples usando activeTray = 1 (AMS 1 • Slot 2)
+  const gcodeBuf = Buffer.from('; filament used [g] = 18.75\nG28\n', 'utf8')
+  const usageGcode = await bambu.extractUsageFromBuffer(gcodeBuf, 'peca.gcode', null, 1, 'Pasta Monitorada')
+  assert.equal(usageGcode.length, 1)
+  assert.equal(usageGcode[0].slotKey, '0-1')
+  assert.equal(usageGcode[0].grams, 18.75)
+
+  // 3) Histórico geral de saídas do Estoque Geral (itemId = null)
+  const item = db.createInventoryItem({ name: 'Argola Chaveiro', unit: 'un', quantity: 50, unit_cost: 0.4 })
+  db.adjustInventoryQuantity(item.id, -5, 'uso_impressao', 'Pedido teste')
+  const allMovs = db.listInventoryMovements(null, 50)
+  assert.ok(allMovs.some((m) => m.item_name === 'Argola Chaveiro' && Number(m.qty_delta) === -5))
+
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})

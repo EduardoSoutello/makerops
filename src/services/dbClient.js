@@ -339,10 +339,10 @@ export const dbClient = {
     return callLanRpc('restockInventory', [id, data], null)
   },
 
-  listInventoryMovements: (itemId) => {
-    if (useFirestore()) return firestoreClient.listInventoryMovements(getWorkspaceUid(), itemId)
-    if (isElectron) return window.tentakDB.listInventoryMovements(itemId)
-    return callLanRpc('listInventoryMovements', [itemId], [])
+  listInventoryMovements: (itemId = null, limit = 150) => {
+    if (useFirestore()) return firestoreClient.listInventoryMovements(getWorkspaceUid(), itemId, limit)
+    if (isElectron) return window.tentakDB.listInventoryMovements(itemId, limit)
+    return callLanRpc('listInventoryMovements', [itemId, limit], [])
   },
 
   deleteInventory: (id) => {

@@ -444,13 +444,26 @@ export const firestoreClient = {
     return { id: res.id, ...res.updated }
   },
 
-  async listInventoryMovements(uid, itemId) {
+  async listInventoryMovements(uid, itemId = null, maxRows = 150) {
     const { db } = requireDbAndUid(uid)
     const colRef = userCol(db, uid, 'inventory_movements')
-    const snap = await getDocs(query(colRef, where('item_id', '==', String(itemId))))
-    const rows = snap.docs.map(mapDoc)
+    const [snap, items] = await Promise.all([
+      itemId ? getDocs(query(colRef, where('item_id', '==', String(itemId)))) : getDocs(colRef),
+      this.listInventory(uid)
+    ])
+    const itemMap = new Map(items.map((it) => [String(it.id), it]))
+    const rows = snap.docs.map((d) => {
+      const row = mapDoc(d)
+      const refId = String(row.item_id || row.inventory_item_id || '')
+      const it = itemMap.get(refId)
+      return {
+        ...row,
+        item_name: row.item_name || it?.name || 'Item',
+        unit: row.unit || it?.unit || 'un'
+      }
+    })
     rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
-    return rows.slice(0, 100)
+    return rows.slice(0, Number(maxRows) || 150)
   },
 
   async deleteInventory(uid, id) {
