@@ -24,6 +24,10 @@ class BambuService {
     this.lastAmsMapping = null
     this.lastActiveTray = null
     this.lastGcodeFile = ''
+    this.lastTaskId = ''
+    this.sawActivePrint = false
+    this.lastFinishedSignature = ''
+    this.lastFinishedAt = 0
     this.printerStatus = {
       connected: false,
       connecting: false,
@@ -40,6 +44,7 @@ class BambuService {
       bedTarget: 0,
       jobName: '',
       amsTrays: [],
+      lastAutoDeductDiag: null,
       updatedAt: null
     }
   }
@@ -333,145 +338,224 @@ class BambuService {
         const msg = JSON.parse(payload.toString('utf8'))
         const p = msg.print
         if (!p) return
-
-        const prevState = this.lastState
-        const nextState = p.gcode_state || this.printerStatus.gcodeState
-
-        const amsTrays = [...(this.printerStatus.amsTrays || [])]
-        if (p.ams && Array.isArray(p.ams.ams)) {
-          const parsedTrays = []
-          for (const unit of p.ams.ams) {
-            const amsId = Number(unit.id || 0)
-            for (const tray of unit.tray || []) {
-              const rawColor = String(tray.tray_color || '').trim()
-              const hexColor =
-                rawColor.length >= 6 ? `#${rawColor.slice(0, 6).toLowerCase()}` : '#6b7280'
-              parsedTrays.push({
-                slotKey: `${amsId}-${tray.id}`,
-                amsId,
-                trayId: Number(tray.id || 0),
-                label: `AMS ${amsId + 1} • Slot ${Number(tray.id || 0) + 1}`,
-                material: tray.tray_type || 'Vazio',
-                subBrand: tray.tray_sub_brands || '',
-                colorHex: hexColor,
-                remainPercent:
-                  tray.remain !== undefined && Number(tray.remain) >= 0
-                    ? Number(tray.remain)
-                    : null,
-                weightGrams: Number(tray.tray_weight || 1000)
-              })
-            }
-          }
-          if (parsedTrays.length > 0) {
-            amsTrays.length = 0
-            amsTrays.push(...parsedTrays)
-          }
-        }
-
-        this.printerStatus = {
-          ...this.printerStatus,
-          connected: true,
-          connecting: false,
-          error: null,
-          gcodeState: nextState,
-          progress: p.mc_percent !== undefined ? Number(p.mc_percent) : this.printerStatus.progress,
-          remainingMinutes:
-            p.mc_remaining_time !== undefined
-              ? Number(p.mc_remaining_time)
-              : this.printerStatus.remainingMinutes,
-          layerNum: p.layer_num !== undefined ? Number(p.layer_num) : this.printerStatus.layerNum,
-          totalLayers:
-            p.total_layer_num !== undefined
-              ? Number(p.total_layer_num)
-              : this.printerStatus.totalLayers,
-          nozzleTemp:
-            p.nozzle_temper !== undefined ? Number(p.nozzle_temper) : this.printerStatus.nozzleTemp,
-          nozzleTarget:
-            p.nozzle_target_temper !== undefined
-              ? Number(p.nozzle_target_temper)
-              : this.printerStatus.nozzleTarget,
-          bedTemp: p.bed_temper !== undefined ? Number(p.bed_temper) : this.printerStatus.bedTemp,
-          bedTarget:
-            p.bed_target_temper !== undefined
-              ? Number(p.bed_target_temper)
-              : this.printerStatus.bedTarget,
-          jobName: p.subtask_name || p.gcode_file || this.printerStatus.jobName,
-          amsTrays,
-          updatedAt: new Date().toLocaleTimeString('pt-BR')
-        }
-
-        if (prevState !== 'RUNNING' && nextState === 'RUNNING') {
-          this.printStartTrays = (amsTrays || []).map((t) => ({
-            slotKey: t.slotKey,
-            label: t.label,
-            remainPercent: t.remainPercent,
-            weightGrams: Number(t.weightGrams || 1000)
-          }))
-        }
-
-        this.lastState = nextState
-        if (onStatus) onStatus(this.printerStatus)
-
-        if (prevState === 'RUNNING' && nextState === 'FINISH' && onPrintFinished) {
-          const rfidUsage = []
-          if (Array.isArray(this.printStartTrays)) {
-            for (const endTray of amsTrays || []) {
-              const startTray = this.printStartTrays.find((st) => st.slotKey === endTray.slotKey)
-              if (
-                startTray &&
-                startTray.remainPercent !== null &&
-                endTray.remainPercent !== null &&
-                startTray.remainPercent > endTray.remainPercent
-              ) {
-                const deltaPct = startTray.remainPercent - endTray.remainPercent
-                const spoolWeight = Number(endTray.weightGrams || startTray.weightGrams || 1000)
-                const estimatedGrams = Number(((deltaPct / 100) * spoolWeight).toFixed(1))
-                if (estimatedGrams > 0) {
-                  rfidUsage.push({
-                    slotKey: endTray.slotKey,
-                    label: endTray.label,
-                    deltaPercent: deltaPct,
-                    grams: estimatedGrams,
-                    source: 'AMS RFID'
-                  })
-                }
-              }
-            }
-          }
-          const finishedSnapshot = { ...this.printerStatus }
-          const amsMappingSnapshot = this.lastAmsMapping ? [...this.lastAmsMapping] : null
-          const activeTraySnapshot = this.lastActiveTray
-          const gcodeFileSnapshot = this.lastGcodeFile || ''
-          this.printStartTrays = null
-
-          this.resolveFinishedPrintUsage({
-            jobName: finishedSnapshot.jobName,
-            gcodeFile: gcodeFileSnapshot,
-            amsMapping: amsMappingSnapshot,
-            activeTray: activeTraySnapshot,
-            rfidUsage
-          })
-            .then((autoUsageSlots) => {
-              onPrintFinished({
-                ...finishedSnapshot,
-                amsUsageEstimate: rfidUsage,
-                autoUsageSlots
-              })
-            })
-            .catch(() => {
-              onPrintFinished({
-                ...finishedSnapshot,
-                amsUsageEstimate: rfidUsage,
-                autoUsageSlots: rfidUsage
-              })
-            })
-        }
+        this.handleMqttPrintMessage(p, { onStatus, onPrintFinished })
       } catch {
         // ignora frames MQTT não JSON
       }
     })
 
     return this.printerStatus
+  }
+
+  _normalizeJobBase(name) {
+    return String(name || '')
+      .toLowerCase()
+      .replace(/\.gcode\.3mf$/i, '')
+      .replace(/\.(3mf|gcode)$/i, '')
+      .trim()
+  }
+
+  handleMqttPrintMessage(p, { onStatus, onPrintFinished } = {}) {
+    if (!p || typeof p !== 'object') return
+
+    const prevState = this.lastState
+    const nextState = p.gcode_state || this.printerStatus.gcodeState
+
+    if (p.gcode_file) {
+      this.lastGcodeFile = String(p.gcode_file)
+    }
+    if (p.task_id !== undefined && p.task_id !== null && String(p.task_id).trim() !== '') {
+      this.lastTaskId = String(p.task_id).trim()
+    } else if (p.subtask_id !== undefined && p.subtask_id !== null && String(p.subtask_id).trim() !== '') {
+      this.lastTaskId = String(p.subtask_id).trim()
+    }
+    const rawMapping = Array.isArray(p.ams_mapping)
+      ? p.ams_mapping
+      : Array.isArray(p.ams?.ams_mapping)
+        ? p.ams.ams_mapping
+        : Array.isArray(p.mapping)
+          ? p.mapping
+          : null
+    if (rawMapping && rawMapping.length > 0) {
+      this.lastAmsMapping = rawMapping.map((v) => Number(v))
+    }
+    if (p.ams && p.ams.tray_now !== undefined && p.ams.tray_now !== null && String(p.ams.tray_now) !== '') {
+      const trayNowNum = Number(p.ams.tray_now)
+      if (Number.isFinite(trayNowNum) && trayNowNum >= 0 && trayNowNum < 254) {
+        this.lastActiveTray = trayNowNum
+      }
+    }
+
+    const amsTrays = [...(this.printerStatus.amsTrays || [])]
+    if (p.ams && Array.isArray(p.ams.ams)) {
+      const parsedTrays = []
+      for (const unit of p.ams.ams) {
+        const amsId = Number(unit.id || 0)
+        for (const tray of unit.tray || []) {
+          const rawColor = String(tray.tray_color || '').trim()
+          const hexColor =
+            rawColor.length >= 6 ? `#${rawColor.slice(0, 6).toLowerCase()}` : '#6b7280'
+          parsedTrays.push({
+            slotKey: `${amsId}-${tray.id}`,
+            amsId,
+            trayId: Number(tray.id || 0),
+            label: `AMS ${amsId + 1} • Slot ${Number(tray.id || 0) + 1}`,
+            material: tray.tray_type || 'Vazio',
+            subBrand: tray.tray_sub_brands || '',
+            colorHex: hexColor,
+            remainPercent:
+              tray.remain !== undefined && Number(tray.remain) >= 0
+                ? Number(tray.remain)
+                : null,
+            weightGrams: Number(tray.tray_weight || 1000)
+          })
+        }
+      }
+      if (parsedTrays.length > 0) {
+        amsTrays.length = 0
+        amsTrays.push(...parsedTrays)
+      }
+    }
+
+    this.printerStatus = {
+      ...this.printerStatus,
+      connected: true,
+      connecting: false,
+      error: null,
+      gcodeState: nextState,
+      progress: p.mc_percent !== undefined ? Number(p.mc_percent) : this.printerStatus.progress,
+      remainingMinutes:
+        p.mc_remaining_time !== undefined
+          ? Number(p.mc_remaining_time)
+          : this.printerStatus.remainingMinutes,
+      layerNum: p.layer_num !== undefined ? Number(p.layer_num) : this.printerStatus.layerNum,
+      totalLayers:
+        p.total_layer_num !== undefined
+          ? Number(p.total_layer_num)
+          : this.printerStatus.totalLayers,
+      nozzleTemp:
+        p.nozzle_temper !== undefined ? Number(p.nozzle_temper) : this.printerStatus.nozzleTemp,
+      nozzleTarget:
+        p.nozzle_target_temper !== undefined
+          ? Number(p.nozzle_target_temper)
+          : this.printerStatus.nozzleTarget,
+      bedTemp: p.bed_temper !== undefined ? Number(p.bed_temper) : this.printerStatus.bedTemp,
+      bedTarget:
+        p.bed_target_temper !== undefined
+          ? Number(p.bed_target_temper)
+          : this.printerStatus.bedTarget,
+      jobName: p.subtask_name || p.gcode_file || this.printerStatus.jobName,
+      amsTrays,
+      updatedAt: new Date().toLocaleTimeString('pt-BR')
+    }
+
+    const activeStates = new Set(['RUNNING', 'PREPARE', 'PAUSE'])
+    const isEnteringActive = !activeStates.has(prevState) && activeStates.has(nextState)
+    if (activeStates.has(nextState)) {
+      this.sawActivePrint = true
+      if (isEnteringActive || !Array.isArray(this.printStartTrays)) {
+        this.printStartTrays = (amsTrays || []).map((t) => ({
+          slotKey: t.slotKey,
+          label: t.label,
+          remainPercent: t.remainPercent,
+          weightGrams: Number(t.weightGrams || 1000)
+        }))
+      }
+      if (
+        isEnteringActive &&
+        (prevState === 'FINISH' ||
+          prevState === 'IDLE' ||
+          prevState === 'FAILED' ||
+          this.printerStatus.progress < 15)
+      ) {
+        this.lastFinishedSignature = ''
+      }
+    }
+
+    this.lastState = nextState
+    if (onStatus) onStatus(this.printerStatus)
+
+    const canTriggerFinish =
+      nextState === 'FINISH' && (activeStates.has(prevState) || this.sawActivePrint)
+
+    if (canTriggerFinish && onPrintFinished) {
+      const signature = [
+        this.lastTaskId || '',
+        this._normalizeJobBase(this.lastGcodeFile || ''),
+        this._normalizeJobBase(this.printerStatus.jobName || '')
+      ].join('|')
+      const nowMs = Date.now()
+      const isDuplicate =
+        signature &&
+        this.lastFinishedSignature === signature &&
+        nowMs - this.lastFinishedAt < 120000
+
+      if (isDuplicate) {
+        this.sawActivePrint = false
+        return
+      }
+
+      this.lastFinishedSignature = signature
+      this.lastFinishedAt = nowMs
+      this.sawActivePrint = false
+
+      const rfidUsage = []
+      if (Array.isArray(this.printStartTrays)) {
+        for (const endTray of amsTrays || []) {
+          const startTray = this.printStartTrays.find((st) => st.slotKey === endTray.slotKey)
+          if (
+            startTray &&
+            startTray.remainPercent !== null &&
+            endTray.remainPercent !== null &&
+            startTray.remainPercent > endTray.remainPercent
+          ) {
+            const deltaPct = startTray.remainPercent - endTray.remainPercent
+            const spoolWeight = Number(endTray.weightGrams || startTray.weightGrams || 1000)
+            const estimatedGrams = Number(((deltaPct / 100) * spoolWeight).toFixed(1))
+            if (estimatedGrams > 0) {
+              rfidUsage.push({
+                slotKey: endTray.slotKey,
+                label: endTray.label,
+                deltaPercent: deltaPct,
+                grams: estimatedGrams,
+                source: 'AMS RFID'
+              })
+            }
+          }
+        }
+      }
+      const finishedSnapshot = { ...this.printerStatus }
+      const amsMappingSnapshot = this.lastAmsMapping ? [...this.lastAmsMapping] : null
+      const activeTraySnapshot = this.lastActiveTray
+      const gcodeFileSnapshot = this.lastGcodeFile || ''
+      this.printStartTrays = null
+
+      this.resolveFinishedPrintUsage({
+        jobName: finishedSnapshot.jobName,
+        gcodeFile: gcodeFileSnapshot,
+        amsMapping: amsMappingSnapshot,
+        activeTray: activeTraySnapshot,
+        rfidUsage
+      })
+        .then((autoUsageSlots) => {
+          if (onStatus) onStatus(this.printerStatus)
+          onPrintFinished({
+            ...finishedSnapshot,
+            lastAutoDeductDiag: this.printerStatus.lastAutoDeductDiag,
+            amsUsageEstimate: rfidUsage,
+            autoUsageSlots
+          })
+        })
+        .catch(() => {
+          if (onStatus) onStatus(this.printerStatus)
+          onPrintFinished({
+            ...finishedSnapshot,
+            lastAutoDeductDiag: this.printerStatus.lastAutoDeductDiag,
+            amsUsageEstimate: rfidUsage,
+            autoUsageSlots: rfidUsage
+          })
+        })
+    }
   }
 
   _trayIndexToSlotInfo(trayIdx) {
@@ -566,42 +650,75 @@ class BambuService {
     return [...bySlot.values()]
   }
 
-  _ftpsExec(ip, accessCode, actionFn, timeoutMs = 12000) {
+  _ftpsExec(ip, accessCode, actionFn, timeoutMs = 15000, port = 990) {
     return new Promise((resolve, reject) => {
       let settled = false
+      const respQueue = []
+      const waiters = []
+      let lineBuf = ''
+
+      const flushError = (err) => {
+        while (waiters.length > 0) {
+          const w = waiters.shift()
+          w.rej(err)
+        }
+      }
+
       const done = (err, val) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        if (err) flushError(err)
         try { ctrl.destroy() } catch {}
         if (err) reject(err)
         else resolve(val)
       }
 
       const timer = setTimeout(() => done(new Error('FTPS timeout')), timeoutMs)
-      const ctrl = tls.connect({ host: ip, port: 990, rejectUnauthorized: false })
-      let lineBuf = ''
-      let waiter = null
+      const ctrl = tls.connect({
+        host: ip,
+        port,
+        rejectUnauthorized: false,
+        maxVersion: 'TLSv1.2'
+      })
 
-      const readResp = () =>
-        new Promise((res, rej) => {
-          waiter = { res, rej }
+      const enqueueResp = (resp) => {
+        if (waiters.length > 0) {
+          const w = waiters.shift()
+          w.res(resp)
+        } else {
+          respQueue.push(resp)
+        }
+      }
+
+      const readResp = () => {
+        if (respQueue.length > 0) {
+          return Promise.resolve(respQueue.shift())
+        }
+        return new Promise((res, rej) => {
+          if (settled) {
+            rej(new Error('FTPS connection closed'))
+            return
+          }
+          waiters.push({ res, rej })
         })
+      }
 
       ctrl.on('data', (chunk) => {
         lineBuf += chunk.toString('utf8')
         const lines = lineBuf.split(/\r?\n/)
         lineBuf = lines.pop()
         for (const line of lines) {
-          if (/^\d{3} /.test(line) && waiter) {
-            const w = waiter
-            waiter = null
-            w.res({ code: parseInt(line.slice(0, 3), 10), line })
+          if (/^\d{3}(?: |$)/.test(line)) {
+            enqueueResp({ code: parseInt(line.slice(0, 3), 10), line })
           }
         }
       })
 
       ctrl.on('error', (err) => done(err))
+      ctrl.on('close', () => {
+        if (!settled) flushError(new Error('FTPS connection closed'))
+      })
 
       const sendCmd = async (cmd) => {
         ctrl.write(cmd + '\r\n')
@@ -610,8 +727,9 @@ class BambuService {
 
       const openPasvData = async (cmd) => {
         const pasv = await sendCmd('PASV')
+        if (pasv.code >= 400) throw new Error('PASV failed: ' + pasv.line)
         const m = pasv.line.match(/\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/)
-        if (!m) throw new Error('PASV failed: ' + pasv.line)
+        if (!m) throw new Error('PASV parse failed: ' + pasv.line)
         const dataPort = parseInt(m[5], 10) * 256 + parseInt(m[6], 10)
         const chunks = []
         let totalBytes = 0
@@ -621,6 +739,7 @@ class BambuService {
           host: ip,
           port: dataPort,
           rejectUnauthorized: false,
+          maxVersion: 'TLSv1.2',
           session: ctrl.getSession()
         })
 
@@ -642,15 +761,19 @@ class BambuService {
           throw new Error('FTPS cmd failed: ' + cmdResp.line)
         }
         const buf = await dataPromise
-        // Consome resposta 226 transfer complete sem travar
-        await Promise.race([readResp(), new Promise((r) => setTimeout(r, 400))])
+        await Promise.race([
+          readResp().catch(() => null),
+          new Promise((r) => setTimeout(r, 500))
+        ])
         return buf
       }
 
       ctrl.once('secureConnect', async () => {
         try {
-          await readResp() // 220 banner
-          await sendCmd('USER bblp')
+          const banner = await readResp()
+          if (banner.code >= 400) throw new Error('FTPS banner error: ' + banner.line)
+          const userResp = await sendCmd('USER bblp')
+          if (userResp.code >= 400) throw new Error('FTPS USER failed')
           const passResp = await sendCmd('PASS ' + accessCode)
           if (passResp.code >= 400) throw new Error('FTPS auth failed')
           await sendCmd('PBSZ 0')
@@ -666,81 +789,249 @@ class BambuService {
     })
   }
 
-  async _fetchUsageFromPrinterFtps(jobName, gcodeFile, amsMapping, activeTray) {
-    if (!this.lastPrinterConfig?.ip || !this.lastPrinterConfig?.accessCode) return []
-    const { ip, accessCode } = this.lastPrinterConfig
-    const cleanJob = String(jobName || '').toLowerCase().replace(/\.(3mf|gcode)$/i, '').trim()
-    const cleanGcode = path.basename(String(gcodeFile || '')).toLowerCase()
-
-    return this._ftpsExec(ip, accessCode, async ({ openPasvData }) => {
-      const candidates = []
-      for (const dir of ['/cache', '/']) {
-        try {
-          const listBuf = await openPasvData(`LIST ${dir}`)
-          const lines = listBuf.toString('utf8').split(/\r?\n/).filter(Boolean)
-          for (const line of lines) {
-            const parts = line.trim().split(/\s+/)
-            if (parts.length < 9) continue
-            const name = parts.slice(8).join(' ')
-            const lower = name.toLowerCase()
-            if (!lower.endsWith('.3mf') && !lower.endsWith('.gcode')) continue
-            const fullRemote = dir === '/' ? `/${name}` : `${dir}/${name}`
-            let score = 0
-            if (cleanGcode && lower === cleanGcode) score += 100
-            if (cleanJob && lower.includes(cleanJob)) score += 80
-            if (lower.endsWith('.3mf')) score += 20
-            if (dir === '/cache') score += 10
-            candidates.push({ name, fullRemote, score })
+  async testPrinterFtpsHandshake(config = null) {
+    const ip = String(config?.ip || config?.printer_ip || this.lastPrinterConfig?.ip || '').trim()
+    const accessCode = String(
+      config?.accessCode || config?.printer_access_code || this.lastPrinterConfig?.accessCode || ''
+    ).trim()
+    const port = Number(config?.port || 990)
+    if (!ip || !accessCode) {
+      return { ok: false, error: 'IP ou Access Code não configurado.' }
+    }
+    try {
+      const files = await this._ftpsExec(
+        ip,
+        accessCode,
+        async ({ openPasvData }) => {
+          const found = []
+          for (const dir of ['/cache', '/']) {
+            try {
+              const listBuf = await openPasvData(`LIST ${dir}`)
+              const lines = listBuf.toString('utf8').split(/\r?\n/).filter(Boolean)
+              for (const line of lines) {
+                const parts = line.trim().split(/\s+/)
+                if (parts.length < 9) continue
+                const name = parts.slice(8).join(' ')
+                const lower = name.toLowerCase()
+                if (lower.endsWith('.gcode.3mf') || lower.endsWith('.3mf') || lower.endsWith('.gcode')) {
+                  found.push(dir === '/' ? `/${name}` : `${dir}/${name}`)
+                }
+              }
+            } catch {
+              // pasta opcional
+            }
           }
-        } catch {
-          // pasta pode não existir neste modelo
+          return found
+        },
+        12000,
+        port
+      )
+      return { ok: true, count: files.length, sampleFiles: files.slice(0, 5) }
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Falha FTPS' }
+    }
+  }
+
+  async _fetchUsageFromPrinterFtps(jobName, gcodeFile, amsMapping, activeTray) {
+    if (!this.lastPrinterConfig?.ip || !this.lastPrinterConfig?.accessCode) {
+      return { usage: [], chosenFile: '', reason: 'Impressora não configurada para FTPS' }
+    }
+    const { ip, accessCode } = this.lastPrinterConfig
+    const port = Number(this.lastPrinterConfig.ftpsPort || 990)
+    const cleanJob = this._normalizeJobBase(jobName)
+    const rawGcodeBase = path.basename(String(gcodeFile || '').replace(/\\/g, '/')).trim()
+    const cleanGcode = rawGcodeBase.toLowerCase()
+    const cleanGcodeNoExt = this._normalizeJobBase(rawGcodeBase)
+
+    return this._ftpsExec(
+      ip,
+      accessCode,
+      async ({ openPasvData }) => {
+        const candidates = []
+        for (const dir of ['/cache', '/', '/model']) {
+          try {
+            const listBuf = await openPasvData(`LIST ${dir}`)
+            const lines = listBuf.toString('utf8').split(/\r?\n/).filter(Boolean)
+            for (const line of lines) {
+              const parts = line.trim().split(/\s+/)
+              if (parts.length < 9) continue
+              const name = parts.slice(8).join(' ')
+              const lower = name.toLowerCase()
+              if (!lower.endsWith('.gcode.3mf') && !lower.endsWith('.3mf') && !lower.endsWith('.gcode')) continue
+              const baseNoExt = this._normalizeJobBase(name)
+              const fullRemote = dir === '/' ? `/${name}` : `${dir}/${name}`
+              let score = 0
+              if (cleanGcode && lower === cleanGcode) score += 120
+              if (cleanGcodeNoExt && baseNoExt === cleanGcodeNoExt) score += 100
+              if (cleanJob && baseNoExt === cleanJob) score += 95
+              else if (cleanJob && lower.includes(cleanJob)) score += 80
+              if (lower.endsWith('.gcode.3mf')) score += 30
+              else if (lower.endsWith('.3mf')) score += 20
+              if (dir === '/cache') score += 15
+              candidates.push({ name, fullRemote, score })
+            }
+          } catch {
+            // pasta pode não existir neste modelo
+          }
         }
-      }
 
-      candidates.sort((a, b) => b.score - a.score)
-      const chosen = candidates[0]
-      if (!chosen) return []
+        candidates.sort((a, b) => b.score - a.score)
+        const chosen = candidates[0] || null
 
-      const fileBuf = await openPasvData(`RETR ${chosen.fullRemote}`)
-      return this.extractUsageFromBuffer(fileBuf, chosen.name, amsMapping, activeTray, '3MF da Bambu Lab')
-    })
+        const directAttempts = []
+        if (!chosen && rawGcodeBase) {
+          const lowerBase = rawGcodeBase.toLowerCase()
+          if (lowerBase.endsWith('.gcode.3mf') || lowerBase.endsWith('.3mf') || lowerBase.endsWith('.gcode')) {
+            directAttempts.push({ name: rawGcodeBase, fullRemote: `/cache/${rawGcodeBase}` })
+            directAttempts.push({ name: rawGcodeBase, fullRemote: `/${rawGcodeBase}` })
+          }
+        }
+
+        const toTry = chosen ? [chosen, ...directAttempts] : directAttempts
+        if (toTry.length === 0) {
+          return { usage: [], chosenFile: '', reason: 'Nenhum .gcode.3mf/.3mf/.gcode encontrado na impressora' }
+        }
+
+        for (const item of toTry) {
+          try {
+            const fileBuf = await openPasvData(`RETR ${item.fullRemote}`)
+            const usage = await this.extractUsageFromBuffer(
+              fileBuf,
+              item.name,
+              amsMapping,
+              activeTray,
+              '3MF da Bambu Lab'
+            )
+            if (usage && usage.length > 0) {
+              return { usage, chosenFile: item.name, reason: `Lido ${item.name}` }
+            }
+          } catch {
+            // tenta próximo candidato
+          }
+        }
+        return { usage: [], chosenFile: chosen?.name || '', reason: 'Arquivo sem dados de gramas no slice_info/gcode' }
+      },
+      15000,
+      port
+    )
   }
 
   async _fetchUsageFromWatchFolder(jobName, gcodeFile, amsMapping, activeTray) {
-    if (!this.watchedFolder || !fs.existsSync(this.watchedFolder)) return []
-    const files = this.listWatchedFiles(this.watchedFolder, 20)
-    if (!files || files.length === 0) return []
-    const cleanJob = String(jobName || '').toLowerCase().replace(/\.(3mf|gcode)$/i, '').trim()
-    const cleanGcode = path.basename(String(gcodeFile || '')).toLowerCase()
+    if (!this.watchedFolder || !fs.existsSync(this.watchedFolder)) {
+      return { usage: [], chosenFile: '', reason: 'Pasta monitorada não configurada' }
+    }
+    const files = this.listWatchFolderFiles(this.watchedFolder)
+    if (!files || files.length === 0) {
+      return { usage: [], chosenFile: '', reason: 'Pasta monitorada vazia' }
+    }
+    const cleanJob = this._normalizeJobBase(jobName)
+    const cleanGcode = path.basename(String(gcodeFile || '').replace(/\\/g, '/')).toLowerCase()
+    const cleanGcodeNoExt = this._normalizeJobBase(cleanGcode)
     const match =
       files.find((f) => {
         const lower = String(f.fileName || '').toLowerCase()
-        return (cleanGcode && lower === cleanGcode) || (cleanJob && lower.includes(cleanJob))
+        const base = this._normalizeJobBase(lower)
+        return (
+          (cleanGcode && lower === cleanGcode) ||
+          (cleanGcodeNoExt && base === cleanGcodeNoExt) ||
+          (cleanJob && (base === cleanJob || lower.includes(cleanJob)))
+        )
       }) || null
-    if (!match || !fs.existsSync(match.fullPath)) return []
+    if (!match || !fs.existsSync(match.fullPath)) {
+      return { usage: [], chosenFile: '', reason: 'Nenhum arquivo correspondente na pasta monitorada' }
+    }
     const buf = fs.readFileSync(match.fullPath)
-    return this.extractUsageFromBuffer(buf, match.fileName, amsMapping, activeTray, 'Pasta Monitorada')
+    const usage = await this.extractUsageFromBuffer(buf, match.fileName, amsMapping, activeTray, 'Pasta Monitorada')
+    return {
+      usage,
+      chosenFile: match.fileName,
+      reason: usage.length > 0 ? `Lido ${match.fileName}` : `${match.fileName} sem gramas identificáveis`
+    }
   }
 
   async resolveFinishedPrintUsage({ jobName, gcodeFile, amsMapping, activeTray, rfidUsage = [] }) {
-    // 1) Tenta baixar o .3mf/.gcode diretamente da impressora Bambu Lab via FTPS local
+    const steps = []
+    const safeJob = String(jobName || 'Impressão 3D').trim()
+    const at = new Date().toLocaleTimeString('pt-BR')
+
     try {
-      const fromFtps = await this._fetchUsageFromPrinterFtps(jobName, gcodeFile, amsMapping, activeTray)
-      if (fromFtps && fromFtps.length > 0) return fromFtps
-    } catch {
-      // fallback silencioso
+      const ftpsRes = await this._fetchUsageFromPrinterFtps(jobName, gcodeFile, amsMapping, activeTray)
+      if (ftpsRes?.usage && ftpsRes.usage.length > 0) {
+        const totalG = ftpsRes.usage.reduce((s, u) => s + (Number(u.grams) || 0), 0)
+        steps.push(`FTPS: OK (${ftpsRes.chosenFile || '3MF'} • ${totalG.toFixed(1)} g)`)
+        this.printerStatus = {
+          ...this.printerStatus,
+          lastAutoDeductDiag: {
+            at,
+            jobName: safeJob,
+            status: 'ok',
+            source: '3MF da Bambu Lab',
+            summary: `${ftpsRes.usage.length} slot(s) lido(s) via FTPS (${totalG.toFixed(1)} g)`,
+            steps
+          }
+        }
+        return ftpsRes.usage
+      }
+      steps.push(`FTPS: ${ftpsRes?.reason || 'sem dados'}`)
+    } catch (err) {
+      const cleanErr = String(err?.message || 'erro de conexão').replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '[LAN]')
+      steps.push(`FTPS: falha (${cleanErr})`)
     }
 
-    // 2) Tenta ler o arquivo correspondente na pasta monitorada local
     try {
-      const fromWatch = await this._fetchUsageFromWatchFolder(jobName, gcodeFile, amsMapping, activeTray)
-      if (fromWatch && fromWatch.length > 0) return fromWatch
+      const watchRes = await this._fetchUsageFromWatchFolder(jobName, gcodeFile, amsMapping, activeTray)
+      if (watchRes?.usage && watchRes.usage.length > 0) {
+        const totalG = watchRes.usage.reduce((s, u) => s + (Number(u.grams) || 0), 0)
+        steps.push(`Pasta Monitorada: OK (${watchRes.chosenFile} • ${totalG.toFixed(1)} g)`)
+        this.printerStatus = {
+          ...this.printerStatus,
+          lastAutoDeductDiag: {
+            at,
+            jobName: safeJob,
+            status: 'ok',
+            source: 'Pasta Monitorada',
+            summary: `${watchRes.usage.length} slot(s) lido(s) da Pasta Monitorada (${totalG.toFixed(1)} g)`,
+            steps
+          }
+        }
+        return watchRes.usage
+      }
+      steps.push(`Pasta Monitorada: ${watchRes?.reason || 'sem arquivo'}`)
     } catch {
-      // fallback silencioso
+      steps.push('Pasta Monitorada: erro ao ler arquivo local')
     }
 
-    // 3) Fallback para estimativa RFID do AMS (quando disponível)
-    return Array.isArray(rfidUsage) ? rfidUsage : []
+    const rfidList = Array.isArray(rfidUsage) ? rfidUsage : []
+    if (rfidList.length > 0) {
+      const totalG = rfidList.reduce((s, u) => s + (Number(u.grams) || 0), 0)
+      steps.push(`AMS RFID: OK (${totalG.toFixed(1)} g estimados)`)
+      this.printerStatus = {
+        ...this.printerStatus,
+        lastAutoDeductDiag: {
+          at,
+          jobName: safeJob,
+          status: 'ok',
+          source: 'AMS RFID',
+          summary: `${rfidList.length} slot(s) via estimativa RFID (${totalG.toFixed(1)} g)`,
+          steps
+        }
+      }
+      return rfidList
+    }
+
+    steps.push('AMS RFID: sem variação de % (bobina sem chip RFID Bambu)')
+    this.printerStatus = {
+      ...this.printerStatus,
+      lastAutoDeductDiag: {
+        at,
+        jobName: safeJob,
+        status: 'empty',
+        source: 'Nenhuma',
+        summary: 'Não foi possível obter os gramas automaticamente nesta impressão.',
+        steps
+      }
+    }
+    return []
   }
 }
 

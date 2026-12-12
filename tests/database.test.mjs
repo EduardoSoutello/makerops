@@ -371,3 +371,149 @@ test('BambuService extrai gramas exatos de 3MF/GCODE com amsMapping e historico 
 
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
+
+test('BambuService FTPS: fila preserva banner 220, usa TLSv1.2 com session reuse e le .gcode.3mf em /cache', async () => {
+  const { EventEmitter } = await import('node:events')
+  const tls = require('tls')
+  const JSZip = (await import('jszip')).default
+  const { BambuService } = require('../electron/bambuService.cjs')
+
+  const zip = new JSZip()
+  zip.file(
+    'Metadata/slice_info.config',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<config><plate><filament id="1" type="PLA" color="#000000" used_g="42.5" /></plate></config>`
+  )
+  const zipBuf = await zip.generateAsync({ type: 'nodebuffer' })
+
+  const origConnect = tls.connect
+  const seenOptions = []
+  let nextDataPayload = null
+
+  tls.connect = (opts) => {
+    seenOptions.push(opts)
+    const sock = new EventEmitter()
+    sock.destroyed = false
+    sock.destroy = () => { sock.destroyed = true }
+    sock.getSession = () => Buffer.from('mock-tls12-session')
+
+    if (opts.port === 990) {
+      sock.write = (raw) => {
+        const cmd = String(raw).trim()
+        setImmediate(() => {
+          if (cmd.startsWith('USER ')) sock.emit('data', Buffer.from('331 Password required\r\n'))
+          else if (cmd.startsWith('PASS ')) sock.emit('data', Buffer.from('230 Logged in\r\n'))
+          else if (cmd === 'PBSZ 0' || cmd === 'PROT P' || cmd === 'TYPE I') sock.emit('data', Buffer.from('200 OK\r\n'))
+          else if (cmd === 'PASV') sock.emit('data', Buffer.from('227 Entering Passive Mode (127,0,0,1,195,80).\r\n'))
+          else if (cmd === 'LIST /cache') {
+            nextDataPayload = Buffer.from('-rw-r--r-- 1 root root 1024 Dec 12 09:00 chaveiro_teste.gcode.3mf\r\n')
+            sock.emit('data', Buffer.from('150 Opening data connection\r\n'))
+            setTimeout(() => sock.emit('data', Buffer.from('226 Transfer complete\r\n')), 15)
+          } else if (cmd.startsWith('LIST ')) {
+            nextDataPayload = Buffer.from('')
+            sock.emit('data', Buffer.from('150 Opening data connection\r\n'))
+            setTimeout(() => sock.emit('data', Buffer.from('226 Transfer complete\r\n')), 15)
+          } else if (cmd === 'RETR /cache/chaveiro_teste.gcode.3mf') {
+            nextDataPayload = zipBuf
+            sock.emit('data', Buffer.from('150 Opening data connection\r\n'))
+            setTimeout(() => sock.emit('data', Buffer.from('226 Transfer complete\r\n')), 15)
+          }
+        })
+      }
+      // Envia banner 220 ANTES mesmo do secureConnect disparar o await readResp() (simula race condition real do vsftpd)
+      setImmediate(() => {
+        sock.emit('data', Buffer.from('220 Bambu Lab FTPS ready\r\n'))
+        sock.emit('secureConnect')
+      })
+    } else {
+      setTimeout(() => {
+        if (nextDataPayload && nextDataPayload.length > 0) sock.emit('data', nextDataPayload)
+        sock.emit('end')
+      }, 8)
+    }
+    return sock
+  }
+
+  try {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tentak-ftps-mock-'))
+    const bambu = new BambuService(tmpDir)
+    bambu.lastPrinterConfig = { ip: '127.0.0.1', serial: 'MOCK', accessCode: '12345678' }
+
+    const usage = await bambu.resolveFinishedPrintUsage({
+      jobName: 'chaveiro_teste',
+      gcodeFile: '/cache/chaveiro_teste.gcode.3mf',
+      amsMapping: [1],
+      activeTray: 1,
+      rfidUsage: []
+    })
+
+    assert.equal(usage.length, 1)
+    assert.equal(usage[0].slotKey, '0-1')
+    assert.equal(usage[0].grams, 42.5)
+    assert.equal(usage[0].source, '3MF da Bambu Lab')
+    assert.equal(bambu.printerStatus.lastAutoDeductDiag?.status, 'ok')
+    assert.equal(bambu.printerStatus.lastAutoDeductDiag?.source, '3MF da Bambu Lab')
+
+    // Confirma maxVersion TLSv1.2 em todas as conexoes e reutilizacao de sessao no PASV
+    assert.ok(seenOptions.length >= 2)
+    assert.ok(seenOptions.every((o) => o.maxVersion === 'TLSv1.2'))
+    const dataConns = seenOptions.filter((o) => o.port !== 990)
+    assert.ok(dataConns.length >= 1)
+    assert.ok(dataConns.every((o) => Buffer.isBuffer(o.session)))
+
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  } finally {
+    tls.connect = origConnect
+  }
+})
+
+test('BambuService MQTT: gatilho resiliente (RUNNING/PAUSE/PREPARE -> FINISH) e trava anti-duplicidade', async () => {
+  const { BambuService } = require('../electron/bambuService.cjs')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tentak-mqtt-trigger-'))
+  try {
+    const bambu = new BambuService(tmpDir)
+    bambu.resolveFinishedPrintUsage = async () => [{ slotKey: '0-0', label: 'AMS 1 • Slot 1', grams: 15, source: 'Mock' }]
+
+    const events = []
+    const onPrintFinished = (ev) => events.push(ev)
+
+    // 1) PAUSE -> FINISH dispara uma vez; segundo FINISH duplicado e bloqueado
+    bambu.handleMqttPrintMessage(
+      { gcode_state: 'PAUSE', task_id: 'T1', subtask_name: 'Peca A', gcode_file: '/cache/peca_a.gcode.3mf', ams_mapping: [2], ams: { tray_now: '2' } },
+      { onPrintFinished }
+    )
+    assert.deepEqual(bambu.lastAmsMapping, [2])
+    assert.equal(bambu.lastActiveTray, 2)
+    assert.equal(bambu.lastGcodeFile, '/cache/peca_a.gcode.3mf')
+
+    bambu.handleMqttPrintMessage(
+      { gcode_state: 'FINISH', task_id: 'T1', subtask_name: 'Peca A', gcode_file: '/cache/peca_a.gcode.3mf' },
+      { onPrintFinished }
+    )
+    bambu.handleMqttPrintMessage(
+      { gcode_state: 'FINISH', task_id: 'T1', subtask_name: 'Peca A', gcode_file: '/cache/peca_a.gcode.3mf' },
+      { onPrintFinished }
+    )
+    await new Promise((r) => setTimeout(r, 25))
+    assert.equal(events.length, 1)
+
+    // 2) Novo trabalho via PREPARE -> FINISH dispara normalmente
+    bambu.handleMqttPrintMessage(
+      { gcode_state: 'PREPARE', task_id: 'T2', subtask_name: 'Peca B', mc_percent: 0 },
+      { onPrintFinished }
+    )
+    bambu.handleMqttPrintMessage(
+      { gcode_state: 'FINISH', task_id: 'T2', subtask_name: 'Peca B', mc_percent: 100 },
+      { onPrintFinished }
+    )
+    await new Promise((r) => setTimeout(r, 25))
+    assert.equal(events.length, 2)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('Firestore client aceita deduct_filaments e deductNow na criacao de print_job', () => {
+  const firestoreSrc = fs.readFileSync(path.resolve('src/services/firestoreClient.js'), 'utf8')
+  assert.match(firestoreSrc, /ifs*(s*data.deduct_filamentss*||s*data.deductNows*)/)
+})

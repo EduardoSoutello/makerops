@@ -551,6 +551,48 @@ export default function BambuPage({
             </div>
           )
         })()}
+
+        <div className="tm-card" style={{ gridColumn: '1 / -1' }}>
+          <div className="tm-card-header">
+            <h2>Diagnóstico da última baixa automática</h2>
+            <span
+              className={`tm-badge ${
+                printerStatus?.lastAutoDeductDiag?.status === 'ok'
+                  ? 'tm-badge-ok'
+                  : printerStatus?.lastAutoDeductDiag
+                    ? 'tm-badge-warn'
+                    : ''
+              }`}
+            >
+              {printerStatus?.lastAutoDeductDiag
+                ? printerStatus.lastAutoDeductDiag.status === 'ok'
+                  ? `Leitura OK • ${printerStatus.lastAutoDeductDiag.source}`
+                  : 'Sem leitura automática'
+                : 'Aguardando impressão'}
+            </span>
+          </div>
+          {!printerStatus?.lastAutoDeductDiag ? (
+            <p className="tm-subtitle" style={{ margin: 0 }}>
+              Assim que a Bambu Lab concluir uma impressão, o resumo das fontes verificadas (FTPS 3MF, Pasta Monitorada e RFID do AMS) aparecerá aqui.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                <strong>{printerStatus.lastAutoDeductDiag.jobName}</strong>
+                <span className="tm-muted">• {printerStatus.lastAutoDeductDiag.at}</span>
+                <span>— {printerStatus.lastAutoDeductDiag.summary}</span>
+              </div>
+              {Array.isArray(printerStatus.lastAutoDeductDiag.steps) &&
+                printerStatus.lastAutoDeductDiag.steps.length > 0 && (
+                  <ul style={{ margin: '4px 0 0 18px', padding: 0, color: 'var(--text-muted, #94a3b8)' }}>
+                    {printerStatus.lastAutoDeductDiag.steps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ul>
+                )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

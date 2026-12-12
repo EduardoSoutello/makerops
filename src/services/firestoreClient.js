@@ -518,7 +518,7 @@ export const firestoreClient = {
 
     const ref = await addDoc(userCol(db, uid, 'print_jobs'), payload)
     let created = { id: ref.id, ...payload }
-    if (data.deductNow) {
+    if (data.deduct_filaments || data.deductNow) {
       created = await this.deductPrintJobFilaments(uid, ref.id)
     }
     return created
