@@ -657,6 +657,33 @@ export const firestoreClient = {
     return this.listAmsSlotLinks(uid)
   },
 
+  // ==================== BAMBU LAB (CONEXÃO CRIPTOGRAFADA AES-256-GCM) ====================
+  async getBambuSettings(uid) {
+    const { db } = requireDbAndUid(uid)
+    const snap = await getDoc(userDoc(db, uid, 'settings', 'bambu'))
+    if (!snap.exists()) return null
+    return snap.data() || null
+  },
+
+  async saveBambuSettings(uid, payload) {
+    const { db } = requireDbAndUid(uid)
+    if (!payload || typeof payload !== 'object') return null
+    const record = {
+      printer_name: String(payload.printer_name || 'Bambu Lab').trim(),
+      printer_ip: String(payload.printer_ip || '').trim(),
+      printer_serial: String(payload.printer_serial || '').trim(),
+      printer_access_code_enc: String(payload.printer_access_code_enc || '').trim(),
+      has_access_code: Boolean(payload.printer_access_code_enc),
+      auto_connect: payload.auto_connect ? 1 : 0,
+      auto_deduct_on_finish:
+        payload.auto_deduct_on_finish !== undefined ? (payload.auto_deduct_on_finish ? 1 : 0) : 1,
+      encryption: 'aes-256-gcm-v1',
+      updated_at: nowIso()
+    }
+    await setDoc(userDoc(db, uid, 'settings', 'bambu'), record, { merge: true })
+    return record
+  },
+
   // ==================== DASHBOARD & BACKUP ====================
   async getDashboard(uid) {
     const [energy, filaments, items, jobs] = await Promise.all([

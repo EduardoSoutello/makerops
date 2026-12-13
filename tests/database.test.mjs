@@ -517,3 +517,21 @@ test('Firestore client aceita deduct_filaments e deductNow na criacao de print_j
   const firestoreSrc = fs.readFileSync(path.resolve('src/services/firestoreClient.js'), 'utf8')
   assert.match(firestoreSrc, /ifs*(s*data.deduct_filamentss*||s*data.deductNows*)/)
 })
+
+test('bambuCrypto criptografa e descriptografa Access Code com AES-256-GCM por workspaceUid', () => {
+  const { encryptCloudSecret, decryptCloudSecret, CLOUD_CIPHER_PREFIX } = require('../electron/bambuCrypto.cjs')
+  const secret = '12345678'
+  const uidA = 'user-uid-alpha-001'
+  const uidB = 'user-uid-beta-002'
+
+  const enc1 = encryptCloudSecret(secret, uidA)
+  const enc2 = encryptCloudSecret(secret, uidA)
+
+  assert.ok(enc1.startsWith(CLOUD_CIPHER_PREFIX))
+  assert.notEqual(enc1, enc2, 'IV/salt aleatórios devem gerar ciphertexts distintos')
+  assert.equal(enc1.includes(secret), false, 'segredo nunca pode aparecer em texto claro')
+  assert.equal(decryptCloudSecret(enc1, uidA), secret)
+  assert.equal(decryptCloudSecret(enc2, uidA), secret)
+  assert.equal(decryptCloudSecret(enc1, uidB), '', 'outro workspaceUid não pode descriptografar')
+  assert.equal(decryptCloudSecret(enc1 + 'x', uidA), '', 'payload adulterado deve falhar autenticação GCM')
+})

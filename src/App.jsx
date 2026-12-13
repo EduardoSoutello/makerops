@@ -121,6 +121,11 @@ export default function App() {
         } catch {
           // fallback para espaço próprio
         }
+        try {
+          await dbClient.bambuSyncFromCloud()
+        } catch {
+          // sincronização da Bambu Lab opcional em caso de rede offline
+        }
       }
       setAuthReady(true)
       reloadSharedDb()
@@ -475,6 +480,7 @@ export default function App() {
             detectedFiles={detectedFiles}
             onImportFileToCalc={handleImportFileToCalc}
             onSettingsChanged={reloadSharedDb}
+            refreshSignal={refreshSignal}
           />
         )}
 

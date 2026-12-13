@@ -4,6 +4,7 @@ const path = require('path')
 const fs = require('fs')
 const { TentakDatabase } = require('./database.cjs')
 const { BambuService } = require('./bambuService.cjs')
+const { encryptCloudSecret, decryptCloudSecret } = require('./bambuCrypto.cjs')
 const { LanServer } = require('./lanServer.cjs')
 
 let mainWindow = null
@@ -42,18 +43,64 @@ function resolveWasmPath() {
   return path.join(__dirname, '..', 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm')
 }
 
-function resolveDatabasePath() {
-  const baseDir = app.isPackaged
-    ? path.join(path.dirname(process.execPath), 'data')
-    : path.join(__dirname, '..', 'data')
+function migrateLegacyDatabaseIfNeeded(targetPath) {
   try {
-    if (!fs.existsSync(baseDir)) {
-      fs.mkdirSync(baseDir, { recursive: true })
+    const legacyPath = path.join(path.dirname(process.execPath), 'data', 'makerops.sqlite')
+    if (legacyPath === targetPath || !fs.existsSync(legacyPath)) return
+    const legacyStat = fs.statSync(legacyPath)
+    if (!legacyStat.isFile() || legacyStat.size === 0) return
+
+    const targetDir = path.dirname(targetPath)
+    if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true })
+
+    if (!fs.existsSync(targetPath)) {
+      fs.copyFileSync(legacyPath, targetPath)
+      return
     }
-    const probe = path.join(baseDir, '.write-test')
+    const targetStat = fs.statSync(targetPath)
+    if (legacyStat.mtimeMs > targetStat.mtimeMs && legacyStat.size >= targetStat.size) {
+      try {
+        fs.copyFileSync(targetPath, targetPath + '.pre-migration.bak')
+      } catch {
+        // backup opcional
+      }
+      fs.copyFileSync(legacyPath, targetPath)
+    }
+  } catch {
+    // migração opcional: nunca bloquear inicialização
+  }
+}
+
+function resolveDatabasePath() {
+  if (app.isPackaged) {
+    // Versão portátil mantém data/ ao lado do executável portátil
+    if (process.env.PORTABLE_EXECUTABLE_DIR) {
+      const portableDir = path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data')
+      try {
+        if (!fs.existsSync(portableDir)) fs.mkdirSync(portableDir, { recursive: true })
+        const probe = path.join(portableDir, '.write-test')
+        fs.writeFileSync(probe, 'ok')
+        fs.unlinkSync(probe)
+        return path.join(portableDir, 'makerops.sqlite')
+      } catch {
+        // fallback para userData
+      }
+    }
+    // Versão instalada usa sempre userData (AppData/Roaming/MakerOps) para sobreviver a reinstalações
+    const userDataDir = app.getPath('userData')
+    if (!fs.existsSync(userDataDir)) fs.mkdirSync(userDataDir, { recursive: true })
+    const userDataDb = path.join(userDataDir, 'makerops.sqlite')
+    migrateLegacyDatabaseIfNeeded(userDataDb)
+    return userDataDb
+  }
+
+  const devDir = path.join(__dirname, '..', 'data')
+  try {
+    if (!fs.existsSync(devDir)) fs.mkdirSync(devDir, { recursive: true })
+    const probe = path.join(devDir, '.write-test')
     fs.writeFileSync(probe, 'ok')
     fs.unlinkSync(probe)
-    return path.join(baseDir, 'makerops.sqlite')
+    return path.join(devDir, 'makerops.sqlite')
   } catch {
     return path.join(app.getPath('userData'), 'makerops.sqlite')
   }
@@ -389,6 +436,93 @@ function registerIpcHandlers() {
   ipcMain.handle('bambu:setAmsLink', (_e, slotKey, filamentId) =>
     db.setAmsSlotLink(slotKey, filamentId)
   )
+
+  ipcMain.handle('bambu:exportCloudSettings', (_e, workspaceUid) => {
+    const uid = String(workspaceUid || '').trim()
+    if (!uid) return null
+    const cfg = db.getBambuSettings()
+    if (!cfg) return null
+    const plainCode = decryptAccessCode(cfg.printer_access_code)
+    return {
+      printer_name: String(cfg.printer_name || 'Bambu Lab').trim(),
+      printer_ip: String(cfg.printer_ip || '').trim(),
+      printer_serial: String(cfg.printer_serial || '').trim(),
+      printer_access_code_enc: plainCode ? encryptCloudSecret(plainCode, uid) : '',
+      has_access_code: Boolean(plainCode),
+      auto_connect: cfg.auto_connect ? 1 : 0,
+      auto_deduct_on_finish:
+        cfg.auto_deduct_on_finish !== undefined ? (cfg.auto_deduct_on_finish ? 1 : 0) : 1,
+      updated_at: cfg.updated_at || new Date().toISOString()
+    }
+  })
+
+  ipcMain.handle('bambu:importCloudSettings', (_e, cloudCfg, workspaceUid) => {
+    const uid = String(workspaceUid || '').trim()
+    if (!uid || !cloudCfg || typeof cloudCfg !== 'object') {
+      return { applied: false, settings: maskBambuSettings(db.getBambuSettings()) }
+    }
+    const local = db.getBambuSettings() || {}
+    const cloudIp = String(cloudCfg.printer_ip || '').trim()
+    const cloudSerial = String(cloudCfg.printer_serial || '').trim()
+    const cloudPlainCode = cloudCfg.printer_access_code_enc
+      ? decryptCloudSecret(cloudCfg.printer_access_code_enc, uid)
+      : ''
+
+    const localIncomplete =
+      !String(local.printer_ip || '').trim() || !String(local.printer_access_code || '').trim()
+    const cloudTime = Date.parse(cloudCfg.updated_at || '') || 0
+    const localTime = Date.parse(local.updated_at || '') || 0
+    const cloudIsNewer = cloudTime > 0 && cloudTime > localTime
+
+    if (!cloudIp || (!localIncomplete && !cloudIsNewer)) {
+      return { applied: false, settings: maskBambuSettings(local) }
+    }
+
+    const nextAccessCode = cloudPlainCode
+      ? encryptAccessCode(cloudPlainCode)
+      : local.printer_access_code || ''
+
+    const saved = db.saveBambuSettings({
+      studio_exe_path: local.studio_exe_path || '',
+      watch_folder: local.watch_folder || '',
+      watch_enabled: local.watch_enabled ? 1 : 0,
+      printer_name: String(cloudCfg.printer_name || local.printer_name || 'Bambu Lab').trim(),
+      printer_ip: cloudIp,
+      printer_serial: cloudSerial || String(local.printer_serial || '').trim(),
+      printer_access_code: nextAccessCode,
+      auto_connect:
+        cloudCfg.auto_connect !== undefined
+          ? cloudCfg.auto_connect
+            ? 1
+            : 0
+          : local.auto_connect
+            ? 1
+            : 0,
+      auto_deduct_on_finish:
+        cloudCfg.auto_deduct_on_finish !== undefined
+          ? cloudCfg.auto_deduct_on_finish
+            ? 1
+            : 0
+          : local.auto_deduct_on_finish !== undefined
+            ? local.auto_deduct_on_finish
+              ? 1
+              : 0
+            : 1
+    })
+
+    if (
+      saved.auto_connect &&
+      saved.printer_ip &&
+      saved.printer_serial &&
+      saved.printer_access_code &&
+      bambu &&
+      !bambu.getPrinterStatus()?.connected
+    ) {
+      startBambuMqtt(saved)
+    }
+
+    return { applied: true, settings: maskBambuSettings(saved) }
+  })
 
   // ==================== SERVIDOR LAN / ACESSO QR CODE ====================
   ipcMain.handle('lan:getStatus', async () => {

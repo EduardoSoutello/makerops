@@ -5,7 +5,7 @@ import { firestoreClient } from './firestoreClient'
 // 1) Desktop Electron: SQLite local como padrão (ou Firebase Firestore se o usuário ativar o modo Nuvem)
 // 2) Rede Local (QR Code): HTTP/RPC (/api/rpc) conectado ao SQLite do computador
 // 3) Web (Vercel): Firebase Firestore + Firebase Auth isolado em users/{uid}/...
-// Importante: bambu_settings (incluindo printer_access_code) NUNCA vai para a nuvem.
+// Importante: bambu_settings sincroniza na nuvem apenas com printer_access_code criptografado (AES-256-GCM).
 
 const isElectron = typeof window !== 'undefined' && Boolean(window.tentakDB)
 
@@ -387,17 +387,52 @@ export const dbClient = {
     return callLanRpc('deletePrintJob', [id], { deleted: true })
   },
 
-  // Bambu Studio & Impressora LAN — SEMPRE local/Desktop (nunca vai para o Firebase)
+  // Bambu Studio & Impressora LAN — local + backup criptografado (AES-256-GCM) no Firebase
   bambuGetSettings: () =>
     isElectron
       ? window.tentakDB.bambuGetSettings()
       : isRemoteLan
         ? callLanRpc('bambuGetSettings', [], null)
         : Promise.resolve(null),
-  bambuSaveSettings: (payload) =>
-    isElectron
-      ? window.tentakDB.bambuSaveSettings(payload)
-      : Promise.resolve({ ...payload, error: 'Alteração de configurações Bambu disponível apenas no computador.' }),
+  bambuSaveSettings: async (payload) => {
+    if (!isElectron) {
+      return { ...payload, error: 'Alteração de configurações Bambu disponível apenas no computador.' }
+    }
+    const saved = await window.tentakDB.bambuSaveSettings(payload)
+    let cloudSynced = false
+    if (useFirestore()) {
+      try {
+        const uid = getWorkspaceUid()
+        const cloudPayload = await window.tentakDB.bambuExportCloudSettings(uid)
+        if (cloudPayload && (cloudPayload.printer_ip || cloudPayload.printer_serial || cloudPayload.printer_access_code_enc)) {
+          await firestoreClient.saveBambuSettings(uid, cloudPayload)
+          cloudSynced = true
+        }
+      } catch {
+        // falha temporária de rede não bloqueia salvamento local
+      }
+    }
+    return { ...saved, cloud_synced: cloudSynced }
+  },
+  bambuSyncFromCloud: async () => {
+    if (!isElectron || !useFirestore()) return { synced: false }
+    try {
+      const uid = getWorkspaceUid()
+      const cloudCfg = await firestoreClient.getBambuSettings(uid)
+      if (cloudCfg && (cloudCfg.printer_ip || cloudCfg.printer_access_code_enc)) {
+        const res = await window.tentakDB.bambuImportCloudSettings(cloudCfg, uid)
+        return { synced: true, direction: 'down', applied: Boolean(res?.applied), settings: res?.settings }
+      }
+      const localExport = await window.tentakDB.bambuExportCloudSettings(uid)
+      if (localExport && (localExport.printer_ip || localExport.printer_access_code_enc)) {
+        await firestoreClient.saveBambuSettings(uid, localExport)
+        return { synced: true, direction: 'up', applied: false }
+      }
+      return { synced: false }
+    } catch {
+      return { synced: false }
+    }
+  },
   bambuSelectStudioExe: () =>
     isElectron ? window.tentakDB.bambuSelectStudioExe() : Promise.resolve({ canceled: true }),
   bambuSelectWatchFolder: () =>
@@ -421,8 +456,22 @@ export const dbClient = {
         : Promise.resolve([]),
   bambuReadLocalFile: (fullPath) =>
     isElectron ? window.tentakDB.bambuReadLocalFile(fullPath) : Promise.resolve({ ok: false }),
-  bambuConnectPrinter: (cfg) =>
-    isElectron ? window.tentakDB.bambuConnectPrinter(cfg) : Promise.resolve(null),
+  bambuConnectPrinter: async (cfg) => {
+    if (!isElectron) return null
+    const res = await window.tentakDB.bambuConnectPrinter(cfg)
+    if (cfg && useFirestore()) {
+      try {
+        const uid = getWorkspaceUid()
+        const cloudPayload = await window.tentakDB.bambuExportCloudSettings(uid)
+        if (cloudPayload && (cloudPayload.printer_ip || cloudPayload.printer_serial || cloudPayload.printer_access_code_enc)) {
+          await firestoreClient.saveBambuSettings(uid, cloudPayload)
+        }
+      } catch {
+        // sincronização em nuvem não deve impedir conexão LAN
+      }
+    }
+    return res
+  },
   bambuDisconnectPrinter: () =>
     isElectron ? window.tentakDB.bambuDisconnectPrinter() : Promise.resolve(null),
   bambuGetPrinterStatus: () =>

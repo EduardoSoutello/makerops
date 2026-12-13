@@ -19,7 +19,8 @@ export default function BambuPage({
   printerStatus,
   detectedFiles = [],
   onImportFileToCalc,
-  onSettingsChanged
+  onSettingsChanged,
+  refreshSignal = 0
 }) {
   const [form, setForm] = useState({
     studio_exe_path: 'C:\\Program Files\\Bambu Studio\\bambu-studio.exe',
@@ -65,7 +66,7 @@ export default function BambuPage({
 
   useEffect(() => {
     loadAll()
-  }, [detectedFiles.length, filaments.length])
+  }, [detectedFiles.length, filaments.length, refreshSignal])
 
   const notify = (msg) => {
     setErrorMsg('')
@@ -75,10 +76,14 @@ export default function BambuPage({
 
   const handleSave = async (e) => {
     if (e) e.preventDefault()
-    await dbClient.bambuSaveSettings(form)
+    const saved = await dbClient.bambuSaveSettings(form)
     await loadAll()
     if (onSettingsChanged) onSettingsChanged()
-    notify('Configurações do Bambu Studio e impressora salvas no banco!')
+    notify(
+      saved?.cloud_synced
+        ? 'Configurações da Bambu Lab salvas localmente e sincronizadas (criptografadas) na nuvem!'
+        : 'Configurações do Bambu Studio e impressora salvas no banco local!'
+    )
   }
 
   const handlePickExe = async () => {

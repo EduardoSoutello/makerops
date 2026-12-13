@@ -61,6 +61,9 @@ contextBridge.exposeInMainWorld('tentakDB', {
   bambuGetPrinterStatus: () => ipcRenderer.invoke('bambu:getPrinterStatus'),
   bambuListAmsLinks: () => ipcRenderer.invoke('bambu:listAmsLinks'),
   bambuSetAmsLink: (slotKey, filamentId) => ipcRenderer.invoke('bambu:setAmsLink', slotKey, filamentId),
+  bambuExportCloudSettings: (workspaceUid) => ipcRenderer.invoke('bambu:exportCloudSettings', workspaceUid),
+  bambuImportCloudSettings: (cloudCfg, workspaceUid) =>
+    ipcRenderer.invoke('bambu:importCloudSettings', cloudCfg, workspaceUid),
 
   onBambuFileDetected: (cb) => {
     const listener = (_e, data) => cb(data)
