@@ -385,6 +385,12 @@ class BambuService {
         this.lastActiveTray = trayNowNum
       }
     }
+    if (this.lastActiveTray === null && p.ams && p.ams.tray_pre !== undefined && p.ams.tray_pre !== null && String(p.ams.tray_pre) !== '') {
+      const trayPreNum = Number(p.ams.tray_pre)
+      if (Number.isFinite(trayPreNum) && trayPreNum >= 0 && trayPreNum < 254) {
+        this.lastActiveTray = trayPreNum
+      }
+    }
 
     const amsTrays = [...(this.printerStatus.amsTrays || [])]
     if (p.ams && Array.isArray(p.ams.ams)) {
@@ -650,12 +656,14 @@ class BambuService {
     return [...bySlot.values()]
   }
 
-  _ftpsExec(ip, accessCode, actionFn, timeoutMs = 15000, port = 990) {
+  _ftpsExec(ip, accessCode, actionFn, timeoutMs = 120000, port = 990) {
     return new Promise((resolve, reject) => {
       let settled = false
       const respQueue = []
       const waiters = []
       let lineBuf = ''
+      const idleMs = Math.min(timeoutMs, 25000)
+      let idleTimer = null
 
       const flushError = (err) => {
         while (waiters.length > 0) {
@@ -668,13 +676,21 @@ class BambuService {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        if (idleTimer) clearTimeout(idleTimer)
         if (err) flushError(err)
         try { ctrl.destroy() } catch {}
         if (err) reject(err)
         else resolve(val)
       }
 
+      const touchActivity = () => {
+        if (settled) return
+        if (idleTimer) clearTimeout(idleTimer)
+        idleTimer = setTimeout(() => done(new Error('FTPS idle timeout')), idleMs)
+      }
+
       const timer = setTimeout(() => done(new Error('FTPS timeout')), timeoutMs)
+      touchActivity()
       const ctrl = tls.connect({
         host: ip,
         port,
@@ -705,6 +721,7 @@ class BambuService {
       }
 
       ctrl.on('data', (chunk) => {
+        touchActivity()
         lineBuf += chunk.toString('utf8')
         const lines = lineBuf.split(/\r?\n/)
         lineBuf = lines.pop()
@@ -745,6 +762,7 @@ class BambuService {
 
         const dataPromise = new Promise((res, rej) => {
           dataSock.on('data', (d) => {
+            touchActivity()
             totalBytes += d.length
             if (totalBytes <= maxBytes) chunks.push(d)
           })
@@ -870,6 +888,7 @@ class BambuService {
               if (dir === '/cache') score += 15
               candidates.push({ name, fullRemote, score })
             }
+            if (candidates.some((c) => c.score >= 95)) break
           } catch {
             // pasta pode não existir neste modelo
           }
@@ -911,7 +930,7 @@ class BambuService {
         }
         return { usage: [], chosenFile: chosen?.name || '', reason: 'Arquivo sem dados de gramas no slice_info/gcode' }
       },
-      15000,
+      120000,
       port
     )
   }
