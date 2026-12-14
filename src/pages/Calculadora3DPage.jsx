@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { parse3mfFile } from '../utils/parse3mf'
 import Viewer3D from '../components/Viewer3D'
 
-export default function Calculadora3DPage({ initialData, externalFile = null, isEmbeddedInLab = false, dbEnergy = null, dbFilaments = [], dbInventory = [], amsLinks = [], onSaveJobToDb = null, onNavigateToJobs = null }) {
+export default function Calculadora3DPage({ initialData, externalFile = null, editingJob = null, isEmbeddedInLab = false, dbEnergy = null, dbFilaments = [], dbInventory = [], amsLinks = [], onSaveJobToDb = null, onUpdateJobInDb = null, onCancelEditJob = null, onNavigateToJobs = null }) {
   // ── Modo Embed & Roteamento ──────────────────────────────────────
   const isEmbed = useMemo(() => {
     const params = new URLSearchParams(window.location.search)
@@ -214,22 +214,125 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
     }
   }, [initialData])
 
-  // Integração MakerOps SQLite (kW/h automático + salvar orçamento/impressão)
+  // Integração MakerOps SQLite (kW/h automático + salvar/editar orçamento/impressão)
   const [jobTitle, setJobTitle] = useState('')
   const [jobClient, setJobClient] = useState('')
   const [jobQuantity, setJobQuantity] = useState(1)
   const [jobStatus, setJobStatus] = useState('orcamento')
+  const [jobNotes, setJobNotes] = useState('')
+  const [editingFileName, setEditingFileName] = useState('')
   const [deductOnSave, setDeductOnSave] = useState(false)
+  const [savingJob, setSavingJob] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState('')
 
   useEffect(() => {
+    if (editingJob) return
     if (dbEnergy && dbEnergy.calculated_kwh_price) {
       setEnergyRate(Number(dbEnergy.calculated_kwh_price))
     }
     if (dbEnergy && dbEnergy.default_printer_watts) {
       setPowerWatts(Number(dbEnergy.default_printer_watts))
     }
-  }, [dbEnergy])
+  }, [dbEnergy, editingJob])
+
+  // Preenche toda a calculadora quando um orçamento existente é aberto para edição
+  useEffect(() => {
+    if (!editingJob) return
+    const qty = Math.max(1, Number(editingJob.quantity) || 1)
+    setJobTitle(editingJob.title || '')
+    setJobClient(editingJob.client_name || '')
+    setJobQuantity(qty)
+    setJobStatus(editingJob.status || 'orcamento')
+    setJobNotes(editingJob.notes || '')
+    setDeductOnSave(false)
+    setSaveFeedback('')
+    setUploadError(null)
+    setModel3d(null)
+
+    const savedFileName = editingJob.file_name || ''
+    setEditingFileName(savedFileName)
+    if (savedFileName) {
+      setUploadedFileSummary({
+        fileName: savedFileName,
+        slicer: 'Orçamento salvo',
+        printerModel: '',
+        filamentsCount: (editingJob.filaments || []).length,
+        totalGrams: (editingJob.filaments || []).reduce((acc, f) => acc + (Number(f.weight_grams) || 0), 0)
+      })
+    } else {
+      setUploadedFileSummary(null)
+    }
+
+    const savedFilaments = Array.isArray(editingJob.filaments) ? editingJob.filaments : []
+    if (savedFilaments.length > 0) {
+      setFilaments(
+        savedFilaments.map((f, idx) => ({
+          id: idx + 1,
+          dbFilamentId: f.filament_id || null,
+          name: f.filament_name || f.name || `Filamento ${idx + 1}`,
+          pricePerKg: Number(f.price_per_kg) || 0,
+          weightGrams: Number(f.weight_grams) || 0
+        }))
+      )
+    } else {
+      setFilaments([{ id: 1, name: 'Filamento 1 (Principal)', pricePerKg: 77.0, weightGrams: 0 }])
+    }
+
+    setHours(Number(editingJob.print_hours) || 0)
+    setMinutes(Number(editingJob.print_minutes) || 0)
+    setPowerWatts(Number(editingJob.power_watts) || 350)
+    setEnergyRate(Number(editingJob.kwh_rate) || 0.95)
+    setAdditionalCosts(Number(((Number(editingJob.additional_costs) || 0) / qty).toFixed(2)))
+
+    const savedInventory = Array.isArray(editingJob.inventory_items)
+      ? editingJob.inventory_items.filter((i) => Number(i.quantity_used) > 0)
+      : []
+    if (savedInventory.length > 0) {
+      setHasSupplies(true)
+      setSelectedSupplies(
+        savedInventory.map((inv, idx) => {
+          const latest = (dbInventory || []).find((i) => String(i.id) === String(inv.inventory_item_id))
+          return {
+            id: idx + 1,
+            inventoryItemId: inv.inventory_item_id || latest?.id || '',
+            name: inv.item_name || inv.name || latest?.name || 'Insumo',
+            unit: inv.unit || latest?.unit || 'un',
+            unitCost: Number(inv.unit_cost ?? latest?.unit_cost) || 0,
+            availableQty: latest ? Number(latest.quantity) || 0 : 0,
+            quantityUsed: Number(inv.quantity_used) || 1
+          }
+        })
+      )
+    } else {
+      setHasSupplies(false)
+      setSelectedSupplies([])
+    }
+
+    const unitPaintingCost = Number(((Number(editingJob.painting_cost) || 0) / qty).toFixed(2))
+    if (unitPaintingCost > 0) {
+      setHasPainting(true)
+      setPaintUnitCost(0)
+      setPaintBottles(0)
+      setPaintLabor(unitPaintingCost)
+    } else {
+      setHasPainting(false)
+    }
+
+    const marginVal = Number(editingJob.profit_margin) || 100
+    setProfitMargin(marginVal)
+    const unitTotalCost = (Number(editingJob.total_cost) || 0) / qty
+    const unitSalePrice = (Number(editingJob.sale_price) || 0) / qty
+    const expectedSuggested = unitTotalCost * (1 + marginVal / 100)
+    if (unitSalePrice > 0 && Math.abs(unitSalePrice - expectedSuggested) > 0.05) {
+      setCustomSalePrice(Number(unitSalePrice.toFixed(2)))
+    } else {
+      setCustomSalePrice('')
+    }
+
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }, [editingJob])
 
   const selectStockFilament = (rowId, stockIdStr) => {
     if (!stockIdStr) {
@@ -253,49 +356,63 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
   }
 
   const handleSaveJobToMakerOps = async () => {
-    if (!onSaveJobToDb) return
-    const qty = Math.max(1, Number(jobQuantity) || 1)
-    const fallbackName = uploadedFileSummary?.fileName || 'Peça 3D'
-    await onSaveJobToDb({
-      title: (jobTitle || fallbackName).trim(),
-      client_name: jobClient.trim(),
-      status: jobStatus,
-      quantity: qty,
-      print_hours: Number(hours) || 0,
-      print_minutes: Number(minutes) || 0,
-      power_watts: Number(powerWatts) || 350,
-      kwh_rate: Number(energyRate) || 0.95,
-      filament_cost: Number((calculations.totalFilamentCost * qty).toFixed(2)),
-      energy_cost: Number((calculations.energyCost * qty).toFixed(2)),
-      supplies_cost: Number((calculations.totalSuppliesCost * qty).toFixed(2)),
-      painting_cost: Number((calculations.totalPaintingCost * qty).toFixed(2)),
-      additional_costs: Number((calculations.addCost * qty).toFixed(2)),
-      total_cost: Number((calculations.totalCost * qty).toFixed(2)),
-      profit_margin: Number(profitMargin) || 100,
-      sale_price: Number((calculations.finalPrice * qty).toFixed(2)),
-      net_profit: Number((calculations.netProfit * qty).toFixed(2)),
-      deduct_filaments: deductOnSave,
-      file_name: uploadedFileSummary?.fileName || '',
-      filaments: filaments.map(f => ({
-        filament_id: f.dbFilamentId || null,
-        filament_name: f.name || 'Filamento',
-        price_per_kg: Number(f.pricePerKg) || 0,
-        weight_grams: Number(f.weightGrams) || 0
-      })),
-      inventory_items: hasSupplies
-        ? calculations.suppliesBreakdown
-            .filter(s => s.quantityUsed > 0)
-            .map(s => ({
-              inventory_item_id: s.inventoryItemId || null,
-              item_name: s.name || 'Insumo',
-              unit: s.unit || 'un',
-              unit_cost: Number(s.unitCost) || 0,
-              quantity_used: Number(s.quantityUsed) || 0
-            }))
-        : []
-    })
-    setSaveFeedback(deductOnSave ? 'Salvo no MakerOps com baixa automática no estoque!' : 'Orçamento/impressão salvo no MakerOps!')
-    setTimeout(() => setSaveFeedback(''), 4500)
+    if (savingJob) return
+    if (editingJob && !onUpdateJobInDb) return
+    if (!editingJob && !onSaveJobToDb) return
+    setSavingJob(true)
+    try {
+      const qty = Math.max(1, Number(jobQuantity) || 1)
+      const fallbackName = uploadedFileSummary?.fileName || editingFileName || 'Peça 3D'
+      const payload = {
+        title: (jobTitle || fallbackName).trim(),
+        client_name: jobClient.trim(),
+        status: jobStatus,
+        quantity: qty,
+        print_hours: Number(hours) || 0,
+        print_minutes: Number(minutes) || 0,
+        power_watts: Number(powerWatts) || 350,
+        kwh_rate: Number(energyRate) || 0.95,
+        filament_cost: Number((calculations.totalFilamentCost * qty).toFixed(2)),
+        energy_cost: Number((calculations.energyCost * qty).toFixed(2)),
+        supplies_cost: Number((calculations.totalSuppliesCost * qty).toFixed(2)),
+        painting_cost: Number((calculations.totalPaintingCost * qty).toFixed(2)),
+        additional_costs: Number((calculations.addCost * qty).toFixed(2)),
+        total_cost: Number((calculations.totalCost * qty).toFixed(2)),
+        profit_margin: Number(profitMargin) || 100,
+        sale_price: Number((calculations.finalPrice * qty).toFixed(2)),
+        net_profit: Number((calculations.netProfit * qty).toFixed(2)),
+        deduct_filaments: deductOnSave,
+        file_name: uploadedFileSummary?.fileName || editingFileName || '',
+        notes: jobNotes.trim(),
+        filaments: filaments.map(f => ({
+          filament_id: f.dbFilamentId || null,
+          filament_name: f.name || 'Filamento',
+          price_per_kg: Number(f.pricePerKg) || 0,
+          weight_grams: Number(f.weightGrams) || 0
+        })),
+        inventory_items: hasSupplies
+          ? calculations.suppliesBreakdown
+              .filter(s => s.quantityUsed > 0)
+              .map(s => ({
+                inventory_item_id: s.inventoryItemId || null,
+                item_name: s.name || 'Insumo',
+                unit: s.unit || 'un',
+                unit_cost: Number(s.unitCost) || 0,
+                quantity_used: Number(s.quantityUsed) || 0
+              }))
+          : []
+      }
+      if (editingJob && onUpdateJobInDb) {
+        await onUpdateJobInDb(editingJob.id, payload)
+        setSaveFeedback('Alterações do orçamento salvas com sucesso!')
+      } else {
+        await onSaveJobToDb(payload)
+        setSaveFeedback(deductOnSave ? 'Salvo no MakerOps com baixa automática no estoque!' : 'Orçamento/impressão salvo no MakerOps!')
+      }
+      setTimeout(() => setSaveFeedback(''), 4500)
+    } finally {
+      setSavingJob(false)
+    }
   }
 
   // Modal de Código Embed
@@ -705,6 +822,46 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
 
       <main className="calc-page-main">
         <div className="calc-main-container">
+
+          {editingJob && (
+            <div
+              className="tm-card"
+              style={{
+                marginBottom: 18,
+                padding: '14px 18px',
+                border: '1px solid rgba(168, 85, 247, 0.45)',
+                background: 'rgba(168, 85, 247, 0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap'
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.98rem' }}>
+                  Editando Orçamento #{editingJob.id} — {editingJob.title}
+                </div>
+                <div style={{ fontSize: '0.84rem', opacity: 0.88, marginTop: 3 }}>
+                  Ajuste filamentos, insumos do estoque, pintura, tempo ou margem abaixo e clique em <strong>Salvar Alterações</strong> no painel de resumo.
+                  {Boolean(editingJob.filament_deducted) && (
+                    <span style={{ display: 'block', marginTop: 4, color: '#fbbf24' }}>
+                      Atenção: este registro já teve baixa de estoque aplicada. Se alterar pesos ou insumos, estorne e dê baixa novamente na tela de Impressões 3D.
+                    </span>
+                  )}
+                </div>
+              </div>
+              {onCancelEditJob && (
+                <button
+                  type="button"
+                  className="tm-btn tm-btn-sm tm-btn-secondary"
+                  onClick={onCancelEditJob}
+                >
+                  Cancelar Edição
+                </button>
+              )}
+            </div>
+          )}
 
           {/* ÁREA DE DRAG & DROP DE ARQUIVOS 3MF */}
           <div
@@ -1460,9 +1617,13 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                     )}
                   </button>
 
-                  {onSaveJobToDb && (
+                  {(onSaveJobToDb || (editingJob && onUpdateJobInDb)) && (
                     <div className="tm-calc-save-box">
-                      <h4>Salvar Orçamento / Impressão no MakerOps</h4>
+                      <h4>
+                        {editingJob
+                          ? `Salvar Alterações no Orçamento #${editingJob.id}`
+                          : 'Salvar Orçamento / Impressão no MakerOps'}
+                      </h4>
                       <div className="tm-calc-save-grid">
                         <input
                           type="text"
@@ -1488,23 +1649,51 @@ export default function Calculadora3DPage({ initialData, externalFile = null, is
                           <option value="fila">Status: Na Fila</option>
                           <option value="imprimindo">Status: Imprimindo</option>
                           <option value="concluido">Status: Concluído</option>
+                          <option value="cancelado">Status: Cancelado</option>
                         </select>
                       </div>
-                      <label className="tm-checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={deductOnSave}
-                          onChange={(e) => setDeductOnSave(e.target.checked)}
-                        />
-                        <span>Dar baixa automática no estoque (filamentos e insumos vinculados)</span>
-                      </label>
-                      <button
-                        type="button"
-                        className="tm-btn tm-btn-primary"
-                        onClick={handleSaveJobToMakerOps}
-                      >
-                        Salvar no Banco SQLite
-                      </button>
+                      <input
+                        type="text"
+                        placeholder="Observações (opcional)"
+                        value={jobNotes}
+                        onChange={(e) => setJobNotes(e.target.value)}
+                        style={{ width: '100%', marginTop: 8 }}
+                      />
+                      {!(editingJob && Boolean(editingJob.filament_deducted)) && (
+                        <label className="tm-checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={deductOnSave}
+                            onChange={(e) => setDeductOnSave(e.target.checked)}
+                          />
+                          <span>Dar baixa automática no estoque (filamentos e insumos vinculados)</span>
+                        </label>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="tm-btn tm-btn-primary"
+                          onClick={handleSaveJobToMakerOps}
+                          disabled={savingJob}
+                          style={{ flex: 1 }}
+                        >
+                          {savingJob
+                            ? 'Salvando...'
+                            : editingJob
+                              ? 'Salvar Alterações'
+                              : 'Salvar no MakerOps'}
+                        </button>
+                        {editingJob && onCancelEditJob && (
+                          <button
+                            type="button"
+                            className="tm-btn tm-btn-secondary"
+                            onClick={onCancelEditJob}
+                            disabled={savingJob}
+                          >
+                            Cancelar
+                          </button>
+                        )}
+                      </div>
                       {saveFeedback && (
                         <div className="tm-toast tm-toast-success" style={{ margin: 0 }}>
                           {saveFeedback}{' '}

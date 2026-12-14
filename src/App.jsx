@@ -87,6 +87,7 @@ export default function App() {
   const [sharedName, setSharedName] = useState('')
   const [calcInitialData, setCalcInitialData] = useState(null)
   const [externalCalcFile, setExternalCalcFile] = useState(null)
+  const [editingJob, setEditingJob] = useState(null)
   const [printerStatus, setPrinterStatus] = useState(null)
   const [detectedFiles, setDetectedFiles] = useState([])
   const [globalBanner, setGlobalBanner] = useState(null)
@@ -230,7 +231,14 @@ export default function App() {
     setMobileMenuOpen(false)
   }
 
+  const handleEditJob = (job) => {
+    reloadSharedDb()
+    setEditingJob(job)
+    navigateTab('calc')
+  }
+
   const handleImportFileToCalc = (fileData) => {
+    setEditingJob(null)
     if (!fileData?.contentBase64) return
     const file = base64ToFile(fileData.contentBase64, fileData.fileName)
     setExternalCalcFile({ file, ts: Date.now() })
@@ -469,7 +477,16 @@ export default function App() {
 
         {activeTab === 'inventory' && <InventoryPage onChanged={reloadSharedDb} />}
 
-        {activeTab === 'jobs' && <PrintJobsPage onChanged={reloadSharedDb} />}
+        {activeTab === 'jobs' && (
+          <PrintJobsPage
+            onNavigate={(tab) => {
+              if (tab === 'calc') setEditingJob(null)
+              navigateTab(tab)
+            }}
+            onEditJob={handleEditJob}
+            onChanged={reloadSharedDb}
+          />
+        )}
 
         {activeTab === 'history' && <StockHistoryPage refreshSignal={refreshSignal} />}
 
@@ -493,6 +510,7 @@ export default function App() {
             <Calculadora3DPage
               initialData={calcInitialData}
               externalFile={externalCalcFile}
+              editingJob={editingJob}
               isEmbeddedInLab={true}
               dbEnergy={energySettings}
               dbFilaments={filaments}
@@ -501,6 +519,22 @@ export default function App() {
               onSaveJobToDb={async (payload) => {
                 await dbClient.createPrintJob(payload)
                 await reloadSharedDb()
+              }}
+              onUpdateJobInDb={async (jobId, payload) => {
+                const shouldDeduct = Boolean(payload.deduct_filaments)
+                const cleanPayload = { ...payload }
+                delete cleanPayload.deduct_filaments
+                await dbClient.updatePrintJob(jobId, cleanPayload)
+                if (shouldDeduct && !editingJob?.filament_deducted) {
+                  await dbClient.deductPrintJobFilaments(jobId)
+                }
+                await reloadSharedDb()
+                setEditingJob(null)
+                navigateTab('jobs')
+              }}
+              onCancelEditJob={() => {
+                setEditingJob(null)
+                navigateTab('jobs')
               }}
               onNavigateToJobs={() => navigateTab('jobs')}
             />
