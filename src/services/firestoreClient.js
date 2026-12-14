@@ -478,9 +478,26 @@ export const firestoreClient = {
     const snap = await getDocs(userCol(db, uid, 'print_jobs'))
     const jobs = snap.docs.map((s) => {
       const d = s.data()
+      const totalMins = Number(d.print_time_minutes) || 0
+      const printHours = d.print_hours !== undefined ? Number(d.print_hours) || 0 : Math.floor(totalMins / 60)
+      const printMinutes = d.print_minutes !== undefined ? Number(d.print_minutes) || 0 : totalMins % 60
+      const totalCost = Number(d.total_cost) || 0
+      const salePrice = d.sale_price !== undefined ? Number(d.sale_price) || 0 : Number(d.suggested_price) || 0
+      const netProfit = d.net_profit !== undefined ? Number(d.net_profit) || 0 : Number((salePrice - totalCost).toFixed(2))
       return {
         id: s.id,
         ...d,
+        print_hours: printHours,
+        print_minutes: printMinutes,
+        power_watts: Number(d.power_watts) || 350,
+        kwh_rate: Number(d.kwh_rate) || 0.95,
+        painting_cost: d.painting_cost !== undefined ? Number(d.painting_cost) || 0 : Number(d.paint_cost) || 0,
+        additional_costs:
+          d.additional_costs !== undefined ? Number(d.additional_costs) || 0 : Number(d.extras_cost) || 0,
+        profit_margin:
+          d.profit_margin !== undefined ? Number(d.profit_margin) || 0 : Number(d.profit_margin_pct) || 0,
+        sale_price: salePrice,
+        net_profit: netProfit,
         filaments: Array.isArray(d.filaments) ? d.filaments : [],
         inventory_items: Array.isArray(d.inventory_items) ? d.inventory_items : []
       }
@@ -524,7 +541,77 @@ export const firestoreClient = {
     return created
   },
 
-  async updatePrintJobStatus(uid, id, status) {
+  async updatePrintJob(uid, id, data) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'print_jobs', id)
+    const existingSnap = await getDoc(ref)
+    if (!existingSnap.exists()) return null
+    const existing = existingSnap.data() || {}
+
+    const quantity = Math.max(1, Number(data.quantity ?? existing.quantity) || 1)
+    const filaments = Array.isArray(data.filaments)
+      ? data.filaments
+      : Array.isArray(existing.filaments)
+        ? existing.filaments
+        : []
+    const inventoryItems = Array.isArray(data.inventory_items)
+      ? data.inventory_items
+      : Array.isArray(existing.inventory_items)
+        ? existing.inventory_items
+        : []
+    const totalWeightG = Number(
+      (
+        filaments.reduce((acc, f) => acc + (Number(f.weight_grams) || 0), 0) * quantity
+      ).toFixed(2)
+    )
+    const printHours = Number(data.print_hours ?? existing.print_hours) || 0
+    const printMinutes = Number(data.print_minutes ?? existing.print_minutes) || 0
+    const paintingCost = Number(data.painting_cost ?? existing.painting_cost ?? existing.paint_cost) || 0
+    const additionalCosts = Number(data.additional_costs ?? existing.additional_costs ?? existing.extras_cost) || 0
+    const totalCost = Number(data.total_cost ?? existing.total_cost) || 0
+    const profitMargin = Number(data.profit_margin ?? existing.profit_margin ?? existing.profit_margin_pct) || 0
+    const salePrice = Number(data.sale_price ?? existing.sale_price ?? existing.suggested_price) || 0
+    const netProfit =
+      data.net_profit !== undefined
+        ? Number(data.net_profit) || 0
+        : Number((salePrice - totalCost).toFixed(2))
+
+    const patch = {
+      title: String(data.title ?? existing.title ?? 'Impressão 3D').trim() || 'Impressão 3D',
+      client_name: String(data.client_name ?? existing.client_name ?? '').trim(),
+      file_name: String(data.file_name ?? existing.file_name ?? '').trim(),
+      status: String(data.status ?? existing.status ?? 'orcamento').trim(),
+      quantity,
+      print_hours: printHours,
+      print_minutes: printMinutes,
+      print_time_minutes: printHours * 60 + printMinutes,
+      power_watts: Number(data.power_watts ?? existing.power_watts) || 350,
+      kwh_rate: Number(data.kwh_rate ?? existing.kwh_rate) || 0.95,
+      total_weight_g: totalWeightG,
+      filament_cost: Number(data.filament_cost ?? existing.filament_cost) || 0,
+      energy_cost: Number(data.energy_cost ?? existing.energy_cost) || 0,
+      supplies_cost: Number(data.supplies_cost ?? existing.supplies_cost) || 0,
+      painting_cost: paintingCost,
+      paint_cost: paintingCost,
+      additional_costs: additionalCosts,
+      extras_cost: additionalCosts,
+      total_cost: totalCost,
+      profit_margin: profitMargin,
+      profit_margin_pct: profitMargin,
+      sale_price: salePrice,
+      suggested_price: salePrice,
+      net_profit: netProfit,
+      notes: String(data.notes ?? existing.notes ?? '').trim(),
+      filaments,
+      inventory_items: inventoryItems,
+      updated_at: nowIso()
+    }
+    await updateDoc(ref, patch)
+    const snap = await getDoc(ref)
+    return snap.exists() ? mapDoc(snap) : null
+  },
+
+    async updatePrintJobStatus(uid, id, status) {
     const { db } = requireDbAndUid(uid)
     const ref = userDoc(db, uid, 'print_jobs', id)
     await updateDoc(ref, { status: String(status), updated_at: nowIso() })

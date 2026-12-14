@@ -754,7 +754,129 @@ class TentakDatabase {
     return created
   }
 
-  updatePrintJobStatus(id, status) {
+  updatePrintJob(id, data) {
+    const jobId = Number(id)
+    const existing = this._get('SELECT * FROM print_jobs WHERE id = ?', [jobId])
+    if (!existing) return null
+
+    const quantity = Math.max(1, Number(data.quantity ?? existing.quantity) || 1)
+    const hasFilaments = Array.isArray(data.filaments)
+    const filaments = hasFilaments
+      ? data.filaments
+      : this._all('SELECT * FROM print_job_filaments WHERE print_job_id = ?', [jobId])
+    const hasInventoryItems = Array.isArray(data.inventory_items)
+    const inventoryItems = hasInventoryItems
+      ? data.inventory_items
+      : this._all('SELECT * FROM print_job_inventory_items WHERE print_job_id = ?', [jobId])
+
+    const computedWeightG =
+      filaments.reduce((acc, f) => acc + (Number(f.weight_grams) || 0), 0) * quantity
+    const totalWeightG =
+      data.total_weight_g !== undefined && !hasFilaments
+        ? Number(data.total_weight_g) || 0
+        : Number(computedWeightG.toFixed(2))
+
+    this._run(
+      `UPDATE print_jobs SET
+        title = ?,
+        client_name = ?,
+        status = ?,
+        quantity = ?,
+        print_hours = ?,
+        print_minutes = ?,
+        power_watts = ?,
+        kwh_rate = ?,
+        filament_cost = ?,
+        energy_cost = ?,
+        supplies_cost = ?,
+        painting_cost = ?,
+        additional_costs = ?,
+        total_cost = ?,
+        profit_margin = ?,
+        sale_price = ?,
+        net_profit = ?,
+        total_weight_g = ?,
+        file_name = ?,
+        notes = ?,
+        updated_at = datetime('now', 'localtime')
+       WHERE id = ?`,
+      [
+        String(data.title ?? existing.title ?? 'Impressão 3D').trim() || 'Impressão 3D',
+        String(data.client_name ?? existing.client_name ?? '').trim(),
+        String(data.status ?? existing.status ?? 'orcamento').trim(),
+        quantity,
+        Number(data.print_hours ?? existing.print_hours) || 0,
+        Number(data.print_minutes ?? existing.print_minutes) || 0,
+        Number(data.power_watts ?? existing.power_watts) || 350,
+        Number(data.kwh_rate ?? existing.kwh_rate) || 0.95,
+        Number(data.filament_cost ?? existing.filament_cost) || 0,
+        Number(data.energy_cost ?? existing.energy_cost) || 0,
+        Number(data.supplies_cost ?? existing.supplies_cost) || 0,
+        Number(data.painting_cost ?? existing.painting_cost) || 0,
+        Number(data.additional_costs ?? existing.additional_costs) || 0,
+        Number(data.total_cost ?? existing.total_cost) || 0,
+        Number(data.profit_margin ?? existing.profit_margin) || 0,
+        Number(data.sale_price ?? existing.sale_price) || 0,
+        Number(data.net_profit ?? existing.net_profit) || 0,
+        totalWeightG,
+        String(data.file_name ?? existing.file_name ?? '').trim(),
+        String(data.notes ?? existing.notes ?? '').trim(),
+        jobId
+      ]
+    )
+
+    if (hasFilaments) {
+      this._run('DELETE FROM print_job_filaments WHERE print_job_id = ?', [jobId])
+      for (const f of filaments) {
+        const w = Math.max(0, Number(f.weight_grams) || 0)
+        if (!f.filament_name && !f.name && w <= 0) continue
+        this._run(
+          `INSERT INTO print_job_filaments (print_job_id, filament_id, filament_name, price_per_kg, weight_grams)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            jobId,
+            f.filament_id ? Number(f.filament_id) : null,
+            String(f.filament_name || f.name || 'Filamento').trim(),
+            Number(f.price_per_kg) || 0,
+            w
+          ]
+        )
+      }
+    }
+
+    if (hasInventoryItems) {
+      this._run('DELETE FROM print_job_inventory_items WHERE print_job_id = ?', [jobId])
+      for (const inv of inventoryItems) {
+        const usedQty = Math.max(0, Number(inv.quantity_used) || 0)
+        if (usedQty <= 0) continue
+        this._run(
+          `INSERT INTO print_job_inventory_items (print_job_id, inventory_item_id, item_name, unit, unit_cost, quantity_used)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            jobId,
+            inv.inventory_item_id ? Number(inv.inventory_item_id) : null,
+            String(inv.item_name || inv.name || 'Insumo').trim(),
+            String(inv.unit || 'un').trim(),
+            Number(inv.unit_cost) || 0,
+            usedQty
+          ]
+        )
+      }
+    }
+
+    this.persist()
+    const updated = this._get('SELECT * FROM print_jobs WHERE id = ?', [jobId])
+    if (updated) {
+      updated.filaments = this._all('SELECT * FROM print_job_filaments WHERE print_job_id = ?', [jobId])
+      updated.inventory_items = this._all(
+        'SELECT * FROM print_job_inventory_items WHERE print_job_id = ?',
+        [jobId]
+      )
+    }
+    return updated
+  }
+
+    updatePrintJobStatus(id, status) {
     this._run(
       `UPDATE print_jobs SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`,
       [String(status || 'orcamento'), Number(id)]

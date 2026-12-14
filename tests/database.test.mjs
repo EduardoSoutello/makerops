@@ -535,3 +535,73 @@ test('bambuCrypto criptografa e descriptografa Access Code com AES-256-GCM por w
   assert.equal(decryptCloudSecret(enc1, uidB), '', 'outro workspaceUid não pode descriptografar')
   assert.equal(decryptCloudSecret(enc1 + 'x', uidA), '', 'payload adulterado deve falhar autenticação GCM')
 })
+
+test('updatePrintJob edita orçamento em qualquer etapa preservando status de baixa de estoque', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'makerops-edit-job-'))
+  const db = new TentakDatabase(path.join(dir, 'test.sqlite'))
+  await db.init()
+
+  const fil = db.createFilament({
+    name: 'PLA Preto',
+    material: 'PLA',
+    price_per_kg: 120,
+    initial_weight_g: 1000,
+    remaining_weight_g: 1000
+  })
+
+  const job = db.createPrintJob({
+    title: 'Suporte Inicial',
+    client_name: 'Cliente A',
+    status: 'orcamento',
+    quantity: 1,
+    print_hours: 2,
+    print_minutes: 0,
+    power_watts: 350,
+    kwh_rate: 1.0,
+    filament_cost: 12,
+    energy_cost: 0.7,
+    total_cost: 12.7,
+    profit_margin: 100,
+    sale_price: 25.4,
+    net_profit: 12.7,
+    filaments: [{ filament_id: fil.id, filament_name: 'PLA Preto', price_per_kg: 120, weight_grams: 100 }],
+    deduct_filaments: true
+  })
+
+  assert.equal(job.filament_deducted, 1)
+
+  // Avança para concluido e edita o orçamento mesmo nessa etapa
+  const edited = db.updatePrintJob(job.id, {
+    title: 'Suporte Revisado',
+    client_name: 'Cliente B',
+    status: 'concluido',
+    quantity: 2,
+    print_hours: 3,
+    print_minutes: 30,
+    power_watts: 350,
+    kwh_rate: 1.0,
+    filament_cost: 36,
+    energy_cost: 2.45,
+    supplies_cost: 5,
+    painting_cost: 10,
+    additional_costs: 4,
+    total_cost: 57.45,
+    profit_margin: 80,
+    sale_price: 103.41,
+    net_profit: 45.96,
+    notes: 'Ajustado após aprovação final',
+    filaments: [{ filament_id: fil.id, filament_name: 'PLA Preto', price_per_kg: 120, weight_grams: 150 }]
+  })
+
+  assert.equal(edited.title, 'Suporte Revisado')
+  assert.equal(edited.client_name, 'Cliente B')
+  assert.equal(edited.status, 'concluido')
+  assert.equal(edited.quantity, 2)
+  assert.equal(edited.total_weight_g, 300)
+  assert.equal(edited.sale_price, 103.41)
+  assert.equal(edited.filament_deducted, 1, 'baixa de estoque anterior deve permanecer preservada')
+  assert.equal(edited.filaments.length, 1)
+  assert.equal(edited.filaments[0].weight_grams, 150)
+
+  fs.rmSync(dir, { recursive: true, force: true })
+})

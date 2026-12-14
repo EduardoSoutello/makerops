@@ -363,7 +363,13 @@ export const dbClient = {
     return callLanRpc('createPrintJob', [data], data)
   },
 
-  updatePrintJobStatus: (id, status) => {
+  updatePrintJob: (id, data) => {
+    if (useFirestore()) return firestoreClient.updatePrintJob(getWorkspaceUid(), id, data)
+    if (isElectron) return window.tentakDB.updatePrintJob(id, data)
+    return callLanRpc('updatePrintJob', [id, data], null)
+  },
+
+    updatePrintJobStatus: (id, status) => {
     if (useFirestore()) return firestoreClient.updatePrintJobStatus(getWorkspaceUid(), id, status)
     if (isElectron) return window.tentakDB.updatePrintJobStatus(id, status)
     return callLanRpc('updatePrintJobStatus', [id, status], null)

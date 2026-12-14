@@ -336,6 +336,7 @@ function registerIpcHandlers() {
   // Impressões & Orçamentos
   ipcMain.handle('db:listPrintJobs', () => db.listPrintJobs())
   ipcMain.handle('db:createPrintJob', (_e, data) => db.createPrintJob(data))
+  ipcMain.handle('db:updatePrintJob', (_e, id, data) => db.updatePrintJob(id, data))
   ipcMain.handle('db:updatePrintJobStatus', (_e, id, status) =>
     db.updatePrintJobStatus(id, status)
   )

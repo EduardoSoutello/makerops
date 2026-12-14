@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('tentakDB', {
 
   listPrintJobs: () => ipcRenderer.invoke('db:listPrintJobs'),
   createPrintJob: (data) => ipcRenderer.invoke('db:createPrintJob', data),
+  updatePrintJob: (id, data) => ipcRenderer.invoke('db:updatePrintJob', id, data),
   updatePrintJobStatus: (id, status) => ipcRenderer.invoke('db:updatePrintJobStatus', id, status),
   deductPrintJobFilaments: (id) => ipcRenderer.invoke('db:deductPrintJobFilaments', id),
   restorePrintJobFilaments: (id) => ipcRenderer.invoke('db:restorePrintJobFilaments', id),

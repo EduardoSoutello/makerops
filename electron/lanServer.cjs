@@ -87,6 +87,7 @@ class LanServer {
 
       listPrintJobs: () => db.listPrintJobs(),
       createPrintJob: (data) => db.createPrintJob(data),
+      updatePrintJob: (id, data) => db.updatePrintJob(id, data),
       updatePrintJobStatus: (id, status) => db.updatePrintJobStatus(id, status),
       deductPrintJobFilaments: (id) => db.deductPrintJobFilaments(id),
       restorePrintJobFilaments: (id) => db.restorePrintJobFilaments(id),
