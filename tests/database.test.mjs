@@ -605,3 +605,21 @@ test('updatePrintJob edita orçamento em qualquer etapa preservando status de ba
 
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+
+test('Firestore client persiste tempo, potencia, kwh_rate e precificacao no createPrintJob', () => {
+  const firestoreSrc = fs.readFileSync(path.resolve('src/services/firestoreClient.js'), 'utf8')
+  const createBlock = firestoreSrc.slice(
+    firestoreSrc.indexOf('async createPrintJob('),
+    firestoreSrc.indexOf('async updatePrintJob(')
+  )
+  assert.match(createBlock, /print_hours:/)
+  assert.match(createBlock, /print_minutes:/)
+  assert.match(createBlock, /print_time_minutes:/)
+  assert.match(createBlock, /power_watts:/)
+  assert.match(createBlock, /kwh_rate:/)
+  assert.match(createBlock, /sale_price:/)
+  assert.match(createBlock, /profit_margin:/)
+  assert.match(createBlock, /additional_costs:/)
+  assert.match(createBlock, /painting_cost:/)
+})

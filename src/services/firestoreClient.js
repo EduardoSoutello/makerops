@@ -479,26 +479,59 @@ export const firestoreClient = {
     const jobs = snap.docs.map((s) => {
       const d = s.data()
       const totalMins = Number(d.print_time_minutes) || 0
-      const printHours = d.print_hours !== undefined ? Number(d.print_hours) || 0 : Math.floor(totalMins / 60)
-      const printMinutes = d.print_minutes !== undefined ? Number(d.print_minutes) || 0 : totalMins % 60
+      const printHours =
+        d.print_hours !== undefined && d.print_hours !== null
+          ? Number(d.print_hours) || 0
+          : Math.floor(totalMins / 60)
+      const printMinutes =
+        d.print_minutes !== undefined && d.print_minutes !== null
+          ? Number(d.print_minutes) || 0
+          : totalMins % 60
+      const quantity = Math.max(1, Number(d.quantity) || 1)
+      const filaments = Array.isArray(d.filaments) ? d.filaments : []
+      const computedWeightG = Number(
+        (filaments.reduce((acc, f) => acc + (Number(f.weight_grams) || 0), 0) * quantity).toFixed(2)
+      )
+      const totalWeightG = Number(d.total_weight_g) > 0 ? Number(d.total_weight_g) : computedWeightG
       const totalCost = Number(d.total_cost) || 0
-      const salePrice = d.sale_price !== undefined ? Number(d.sale_price) || 0 : Number(d.suggested_price) || 0
-      const netProfit = d.net_profit !== undefined ? Number(d.net_profit) || 0 : Number((salePrice - totalCost).toFixed(2))
+      const salePrice =
+        d.sale_price !== undefined && d.sale_price !== null
+          ? Number(d.sale_price) || 0
+          : Number(d.suggested_price) || 0
+      const netProfit =
+        d.net_profit !== undefined && d.net_profit !== null
+          ? Number(d.net_profit) || 0
+          : Number((salePrice - totalCost).toFixed(2))
       return {
         id: s.id,
         ...d,
+        quantity,
+        total_weight_g: totalWeightG,
         print_hours: printHours,
         print_minutes: printMinutes,
-        power_watts: Number(d.power_watts) || 350,
-        kwh_rate: Number(d.kwh_rate) || 0.95,
-        painting_cost: d.painting_cost !== undefined ? Number(d.painting_cost) || 0 : Number(d.paint_cost) || 0,
+        power_watts:
+          d.power_watts !== undefined && d.power_watts !== null && Number(d.power_watts) > 0
+            ? Number(d.power_watts)
+            : null,
+        kwh_rate:
+          d.kwh_rate !== undefined && d.kwh_rate !== null && Number(d.kwh_rate) > 0
+            ? Number(d.kwh_rate)
+            : null,
+        painting_cost:
+          d.painting_cost !== undefined && d.painting_cost !== null
+            ? Number(d.painting_cost) || 0
+            : Number(d.paint_cost) || 0,
         additional_costs:
-          d.additional_costs !== undefined ? Number(d.additional_costs) || 0 : Number(d.extras_cost) || 0,
+          d.additional_costs !== undefined && d.additional_costs !== null
+            ? Number(d.additional_costs) || 0
+            : Number(d.extras_cost) || 0,
         profit_margin:
-          d.profit_margin !== undefined ? Number(d.profit_margin) || 0 : Number(d.profit_margin_pct) || 0,
+          d.profit_margin !== undefined && d.profit_margin !== null
+            ? Number(d.profit_margin) || 0
+            : Number(d.profit_margin_pct) || 0,
         sale_price: salePrice,
         net_profit: netProfit,
-        filaments: Array.isArray(d.filaments) ? d.filaments : [],
+        filaments,
         inventory_items: Array.isArray(d.inventory_items) ? d.inventory_items : []
       }
     })
@@ -509,26 +542,63 @@ export const firestoreClient = {
   async createPrintJob(uid, data) {
     const { db } = requireDbAndUid(uid)
     const now = nowIso()
+    const quantity = Math.max(1, Number(data.quantity) || 1)
+    const filaments = Array.isArray(data.filaments) ? data.filaments : []
+    const inventoryItems = Array.isArray(data.inventory_items) ? data.inventory_items : []
+    const totalMinsFromFields =
+      data.print_hours !== undefined || data.print_minutes !== undefined
+        ? (Number(data.print_hours) || 0) * 60 + (Number(data.print_minutes) || 0)
+        : Number(data.print_time_minutes) || 0
+    const printHours =
+      data.print_hours !== undefined ? Number(data.print_hours) || 0 : Math.floor(totalMinsFromFields / 60)
+    const printMinutes =
+      data.print_minutes !== undefined ? Number(data.print_minutes) || 0 : totalMinsFromFields % 60
+    const computedWeightG = Number(
+      (filaments.reduce((acc, f) => acc + (Number(f.weight_grams) || 0), 0) * quantity).toFixed(2)
+    )
+    const totalWeightG =
+      data.total_weight_g !== undefined && Number(data.total_weight_g) > 0
+        ? Number(data.total_weight_g)
+        : computedWeightG
+    const paintingCost = Number(data.painting_cost ?? data.paint_cost) || 0
+    const additionalCosts = Number(data.additional_costs ?? data.extras_cost) || 0
+    const totalCost = Number(data.total_cost) || 0
+    const profitMargin = Number(data.profit_margin ?? data.profit_margin_pct) || 0
+    const salePrice = Number(data.sale_price ?? data.suggested_price) || 0
+    const netProfit =
+      data.net_profit !== undefined ? Number(data.net_profit) || 0 : Number((salePrice - totalCost).toFixed(2))
+    const powerWatts = Number(data.power_watts) > 0 ? Number(data.power_watts) : null
+    const kwhRate = Number(data.kwh_rate) > 0 ? Number(data.kwh_rate) : null
+
     const payload = {
       title: String(data.title || 'Impressão 3D').trim(),
       client_name: String(data.client_name || '').trim(),
       file_name: String(data.file_name || '').trim(),
       status: String(data.status || 'orcamento').trim(),
-      quantity: Math.max(1, Number(data.quantity) || 1),
-      print_time_minutes: Number(data.print_time_minutes) || 0,
-      total_weight_g: Number(data.total_weight_g) || 0,
+      quantity,
+      print_hours: printHours,
+      print_minutes: printMinutes,
+      print_time_minutes: printHours * 60 + printMinutes,
+      power_watts: powerWatts,
+      kwh_rate: kwhRate,
+      total_weight_g: totalWeightG,
       filament_cost: Number(data.filament_cost) || 0,
       energy_cost: Number(data.energy_cost) || 0,
       supplies_cost: Number(data.supplies_cost) || 0,
-      extras_cost: Number(data.extras_cost) || 0,
-      paint_cost: Number(data.paint_cost) || 0,
-      total_cost: Number(data.total_cost) || 0,
-      suggested_price: Number(data.suggested_price) || 0,
-      profit_margin_pct: Number(data.profit_margin_pct) || 0,
+      additional_costs: additionalCosts,
+      extras_cost: additionalCosts,
+      painting_cost: paintingCost,
+      paint_cost: paintingCost,
+      total_cost: totalCost,
+      profit_margin: profitMargin,
+      profit_margin_pct: profitMargin,
+      sale_price: salePrice,
+      suggested_price: salePrice,
+      net_profit: netProfit,
       filament_deducted: 0,
       notes: String(data.notes || '').trim(),
-      filaments: Array.isArray(data.filaments) ? data.filaments : [],
-      inventory_items: Array.isArray(data.inventory_items) ? data.inventory_items : [],
+      filaments,
+      inventory_items: inventoryItems,
       created_at: now,
       updated_at: now
     }

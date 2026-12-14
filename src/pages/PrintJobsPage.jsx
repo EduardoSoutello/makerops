@@ -149,7 +149,7 @@ export default function PrintJobsPage({ onNavigate, onEditJob, onChanged }) {
                     <strong className="tm-text-green">{formatBRL(job.net_profit)}</strong>
                   </div>
                   <div>
-                    <span>Energia ({Number(job.kwh_rate).toFixed(3)}/kWh)</span>
+                    <span>{Number(job.kwh_rate) > 0 ? `Energia (${Number(job.kwh_rate).toFixed(3)}/kWh)` : 'Energia'}</span>
                     <strong>{formatBRL(job.energy_cost)}</strong>
                   </div>
                 </div>

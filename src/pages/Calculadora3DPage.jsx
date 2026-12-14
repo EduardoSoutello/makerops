@@ -278,10 +278,33 @@ export default function Calculadora3DPage({ initialData, externalFile = null, ed
       setFilaments([{ id: 1, name: 'Filamento 1 (Principal)', pricePerKg: 77.0, weightGrams: 0 }])
     }
 
-    setHours(Number(editingJob.print_hours) || 0)
-    setMinutes(Number(editingJob.print_minutes) || 0)
-    setPowerWatts(Number(editingJob.power_watts) || 350)
-    setEnergyRate(Number(editingJob.kwh_rate) || 0.95)
+    const defaultWatts =
+      dbEnergy && Number(dbEnergy.default_printer_watts) > 0 ? Number(dbEnergy.default_printer_watts) : 350
+    const defaultRate =
+      dbEnergy && Number(dbEnergy.calculated_kwh_price) > 0 ? Number(dbEnergy.calculated_kwh_price) : 0.95
+    const resolvedWatts = Number(editingJob.power_watts) > 0 ? Number(editingJob.power_watts) : defaultWatts
+    const resolvedRate = Number(editingJob.kwh_rate) > 0 ? Number(editingJob.kwh_rate) : defaultRate
+
+    let resolvedHours = Number(editingJob.print_hours) || 0
+    let resolvedMinutes = Number(editingJob.print_minutes) || 0
+    if (resolvedHours === 0 && resolvedMinutes === 0 && Number(editingJob.print_time_minutes) > 0) {
+      const totalM = Math.round(Number(editingJob.print_time_minutes))
+      resolvedHours = Math.floor(totalM / 60)
+      resolvedMinutes = totalM % 60
+    }
+    // Recupera o tempo aproximado em orçamentos antigos do Firebase que não gravaram print_hours/print_minutes
+    if (resolvedHours === 0 && resolvedMinutes === 0 && Number(editingJob.energy_cost) > 0 && resolvedWatts > 0 && resolvedRate > 0) {
+      const unitEnergy = Number(editingJob.energy_cost) / qty
+      const estimatedHoursFloat = unitEnergy / ((resolvedWatts / 1000) * resolvedRate)
+      const totalMins = Math.max(1, Math.round(estimatedHoursFloat * 60))
+      resolvedHours = Math.floor(totalMins / 60)
+      resolvedMinutes = totalMins % 60
+    }
+
+    setHours(resolvedHours)
+    setMinutes(resolvedMinutes)
+    setPowerWatts(resolvedWatts)
+    setEnergyRate(resolvedRate)
     setAdditionalCosts(Number(((Number(editingJob.additional_costs) || 0) / qty).toFixed(2)))
 
     const savedInventory = Array.isArray(editingJob.inventory_items)
@@ -370,6 +393,7 @@ export default function Calculadora3DPage({ initialData, externalFile = null, ed
         quantity: qty,
         print_hours: Number(hours) || 0,
         print_minutes: Number(minutes) || 0,
+        print_time_minutes: (Number(hours) || 0) * 60 + (Number(minutes) || 0),
         power_watts: Number(powerWatts) || 350,
         kwh_rate: Number(energyRate) || 0.95,
         filament_cost: Number((calculations.totalFilamentCost * qty).toFixed(2)),
