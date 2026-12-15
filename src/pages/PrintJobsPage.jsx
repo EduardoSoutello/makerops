@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Printer, CheckCircle2, RotateCcw, Trash2, Calculator, Pencil } from 'lucide-react'
-import { dbClient, formatBRL } from '../services/dbClient'
+import { dbClient, formatBRL, formatDateTimeFriendly, formatDateTimeFull } from '../services/dbClient'
 
 const STATUS_OPTIONS = [
   { id: 'orcamento', label: 'Orçamento' },
@@ -112,7 +112,10 @@ export default function PrintJobsPage({ onNavigate, onEditJob, onChanged }) {
                     <small className="tm-job-meta">
                       {job.client_name ? `Cliente: ${job.client_name} • ` : ''}
                       Qtd: {job.quantity}x • Tempo: {job.print_hours}h {job.print_minutes}min • Peso total:{' '}
-                      {Number(job.total_weight_g || 0).toFixed(1)} g • Criado em {job.created_at}
+                      {Number(job.total_weight_g || 0).toFixed(1)} g •{' '}
+                      <span title={formatDateTimeFull(job.created_at)}>
+                        Criado {formatDateTimeFriendly(job.created_at, { withPreposition: true })}
+                      </span>
                     </small>
                     {job.notes && (
                       <small className="tm-job-meta" style={{ display: 'block', marginTop: 4, opacity: 0.9 }}>

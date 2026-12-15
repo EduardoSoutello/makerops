@@ -523,3 +523,44 @@ export function formatGrams(g) {
   if (n >= 1000) return (n / 1000).toFixed(2) + ' kg (' + n.toFixed(0) + ' g)'
   return n.toFixed(1) + ' g'
 }
+
+function parseLocalOrIsoDate(value) {
+  if (!value) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+  const raw = String(value).trim()
+  if (!raw) return null
+  // SQLite "YYYY-MM-DD HH:MM:SS" já está no horário local do sistema
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(raw)) {
+    const d = new Date(raw.replace(' ', 'T'))
+    return Number.isNaN(d.getTime()) ? null : d
+  }
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+export function formatDateTimeFull(value) {
+  const d = parseLocalOrIsoDate(value)
+  if (!d) return String(value || '')
+  const datePart = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  const timePart = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  return `${datePart} às ${timePart}`
+}
+
+export function formatDateTimeFriendly(value, { withPreposition = false } = {}) {
+  const d = parseLocalOrIsoDate(value)
+  if (!d) return String(value || '')
+  const now = new Date()
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const startOfDate = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  const diffDays = Math.round((startOfToday.getTime() - startOfDate.getTime()) / 86400000)
+  const timePart = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+
+  if (diffDays === 0) {
+    return withPreposition ? `hoje às ${timePart}` : `Hoje às ${timePart}`
+  }
+  if (diffDays === 1) {
+    return withPreposition ? `ontem às ${timePart}` : `Ontem às ${timePart}`
+  }
+  const datePart = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return withPreposition ? `em ${datePart} às ${timePart}` : `${datePart} às ${timePart}`
+}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Plus, Minus, Edit3, Trash2, History, Search, Disc3 } from 'lucide-react'
-import { dbClient, formatBRL } from '../services/dbClient'
+import { dbClient, formatBRL , formatDateTimeFriendly, formatDateTimeFull } from '../services/dbClient'
 
 const MATERIALS = ['PLA', 'PLA+', 'PLA Silk', 'PETG', 'ABS', 'ASA', 'TPU', 'Nylon', 'Resina', 'Outro']
 
@@ -288,7 +288,7 @@ export default function FilamentsPage({ onChanged }) {
               <tbody>
                 {movements.map((m) => (
                   <tr key={m.id}>
-                    <td>{m.created_at}</td>
+                    <td title={formatDateTimeFull(m.created_at)}>{formatDateTimeFriendly(m.created_at)}</td>
                     <td>
                       <span className="tm-color-dot" style={{ background: m.color_hex }} />{' '}
                       {m.filament_name}

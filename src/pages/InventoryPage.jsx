@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Plus, Minus, Edit3, Trash2, Search, Package, PackagePlus, History } from 'lucide-react'
-import { dbClient, formatBRL } from '../services/dbClient'
+import { dbClient, formatBRL , formatDateTimeFriendly, formatDateTimeFull } from '../services/dbClient'
 
 const CATEGORIES = [
   'Ferragem / Chaveiros',
@@ -731,7 +731,7 @@ export default function InventoryPage({ onChanged }) {
                   <tbody>
                     {movements.map((m) => (
                       <tr key={m.id}>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{m.created_at}</td>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: 12 }} title={formatDateTimeFull(m.created_at)}>{formatDateTimeFriendly(m.created_at)}</td>
                         <td>
                           <span className={`tm-pill ${m.qty_delta >= 0 ? 'ok' : 'danger'}`}>
                             {m.movement_type}

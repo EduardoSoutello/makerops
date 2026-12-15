@@ -28,7 +28,22 @@ const DEFAULT_ENERGY = {
 }
 
 function nowIso() {
-  return new Date().toISOString()
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const offsetMin = -d.getTimezoneOffset()
+  const sign = offsetMin >= 0 ? '+' : '-'
+  const absOffset = Math.abs(offsetMin)
+  const offH = pad(Math.floor(absOffset / 60))
+  const offM = pad(absOffset % 60)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${offH}:${offM}`
+}
+
+function toTimestampMs(val) {
+  if (!val) return 0
+  const s = String(val).trim()
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s) ? s.replace(' ', 'T') : s
+  const ms = Date.parse(normalized)
+  return Number.isNaN(ms) ? 0 : ms
 }
 
 function requireDbAndUid(uid) {
@@ -260,7 +275,7 @@ export const firestoreClient = {
       const snap = await getDocs(colRef)
       let rows = snap.docs.map(mapDoc)
       if (filamentId) rows = rows.filter((r) => String(r.filament_id) === String(filamentId))
-      rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      rows.sort((a, b) => toTimestampMs(b.created_at) - toTimestampMs(a.created_at))
       return rows.slice(0, Number(maxRows) || 50)
     }
   },
@@ -462,7 +477,7 @@ export const firestoreClient = {
         unit: row.unit || it?.unit || 'un'
       }
     })
-    rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    rows.sort((a, b) => toTimestampMs(b.created_at) - toTimestampMs(a.created_at))
     return rows.slice(0, Number(maxRows) || 150)
   },
 
@@ -535,7 +550,7 @@ export const firestoreClient = {
         inventory_items: Array.isArray(d.inventory_items) ? d.inventory_items : []
       }
     })
-    jobs.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    jobs.sort((a, b) => toTimestampMs(b.created_at) - toTimestampMs(a.created_at))
     return jobs
   },
 
@@ -912,7 +927,7 @@ export const firestoreClient = {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `makerops-cloud-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `makerops-cloud-backup-${nowIso().slice(0, 10)}.json`
     document.body.appendChild(a)
     a.click()
     a.remove()

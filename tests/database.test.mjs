@@ -623,3 +623,14 @@ test('Firestore client persiste tempo, potencia, kwh_rate e precificacao no crea
   assert.match(createBlock, /additional_costs:/)
   assert.match(createBlock, /painting_cost:/)
 })
+
+
+test('Firestore client gera timestamps com fuso local do usuario e nao UTC', () => {
+  const firestoreSrc = fs.readFileSync(path.resolve('src/services/firestoreClient.js'), 'utf8')
+  const nowIsoBlock = firestoreSrc.slice(
+    firestoreSrc.indexOf('function nowIso()'),
+    firestoreSrc.indexOf('function toTimestampMs(')
+  )
+  assert.doesNotMatch(nowIsoBlock, /toISOString\s*\(/)
+  assert.match(nowIsoBlock, /getTimezoneOffset/)
+})
