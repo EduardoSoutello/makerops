@@ -1,61 +1,109 @@
-# MakerOps
+# MakerOps — Gestão Completa para Impressão 3D
 
-Aplicativo desktop local (Windows / Electron) com banco de dados **SQLite** persistente para controle de estoque, precificação, gestão de impressões 3D, integração **Bambu Studio / Bambu Lab**, acesso na rede local via **QR Code** e ferramentas do **Laboratório 3D Tentak**.
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=for-the-badge&logo=windows)
+![Electron](https://img.shields.io/badge/Electron-42-47848F?style=for-the-badge&logo=electron&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black)
+![SQLite](https://img.shields.io/badge/SQLite-Local%20%2B%20Firebase-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)
 
-## Funcionalidades Principais
+**MakerOps** é um aplicativo desktop (Windows) desenvolvido para makers e estúdios de impressão 3D controlarem todo o ciclo de produção em um só lugar: **orçamentos, precificação inteligente, estoque de filamentos em gramas, insumos gerais, cálculo real de kW/h, integração ao vivo com impressoras Bambu Lab (MQTT + FTPS + AMS), acesso mobile por QR Code na rede local e o Laboratório 3D Tentak**.
 
-- **Painel Geral (Dashboard):** visão consolidada de tarifa kW/h, estoque de filamentos em gramas/kg, insumos gerais, alertas de estoque baixo, faturamento/lucro e backup rápido do arquivo `.sqlite`.
-- **Cálculo e Armazenamento de kW/h:** calcula automaticamente o valor real do kW/h a partir da conta de luz (`(Fatura + Taxas) ÷ kWh`) ou modo manual, salva no SQLite com histórico e alimenta automaticamente a Calculadora 3D.
-- **Filamentos (Controle em Gramas):** cadastro completo de bobinas (material, marca, cor visual, R$/kg, peso inicial, saldo restante em gramas e alerta mínimo), baixa rápida, reposição e extrato de movimentações.
-- **Estoque Geral com Custo Médio Ponderado:** cadastro com cálculo automático entre valor unitário e valor integral, reposição por lotes com histórico e recálculo automático do custo médio ponderado.
-- **Impressões 3D & Orçamentos:** gestão de status (`Orçamento`, `Na Fila`, `Imprimindo`, `Concluído`, `Cancelado`) com **baixa automática** e **estorno** de filamentos e insumos do estoque.
-- **Integração Bambu Studio & Bambu Lab:**
-  - Abertura em 1 clique de modelos `.3mf` no Bambu Studio.
-  - Pasta monitorada para importar automaticamente novos arquivos `.3mf` / `.gcode` na Calculadora 3D.
-  - Conexão LAN via MQTT TLS com impressora Bambu Lab e mapeamento de slots AMS com baixa automática ao concluir a impressão.
-- **Acesso Mobile na Rede Local (QR Code):** servidor HTTP/RPC local autenticado por token para consultar e operar o MakerOps pelo celular na mesma rede Wi-Fi.
-- **Laboratório 3D Tentak integrado:**
-  - **Calculadora de Custos 3D** (upload `.3mf` / `.stl` / `.gcode`, visualizador 3D Three.js, kW/h do banco, filamentos, insumos do estoque e pintura).
-  - **Conversor Imagem → SVG** (`LabVectorizer`).
-  - **Extrusor SVG → 3MF** (`LabSvg3MF`).
-  - **Criador de Chaveiros 3D** (`LabKeychain`).
+---
 
-## Segurança & Privacidade
+## Download (Windows)
 
-- **100% local:** o banco SQLite fica armazenado localmente na pasta `data/makerops.sqlite` (ou `%APPDATA%/MakerOps/makerops.sqlite` como fallback), sem envio de dados para servidores externos.
-- **Credenciais protegidas:** o Código de Acesso LAN da Bambu Lab é criptografado em repouso via `safeStorage` do Electron (quando disponível no sistema) e nunca é exposto em texto puro na API da rede local.
-- **Isolamento Electron:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, CSP configurada e validação de links externos.
-- **Acesso LAN restrito:** autenticação por token com comparação em tempo constante (`timingSafeEqual`), rate-limit contra tentativas inválidas, regra de firewall restrita a redes privadas e bloqueio de execução remota de binários pela LAN.
+Baixe o instalador oficial diretamente pela página de Releases do GitHub:
 
-## Stack
+| Versão | Arquivo | Descrição | Link Direto |
+| :--- | :--- | :--- | :--- |
+| **v1.0.0** | `MakerOps-Setup-1.0.0.exe` | Instalador completo para Windows (x64) com atalho na Área de Trabalho e preservação de dados em atualizações | [**Baixar MakerOps Setup (.exe)**](https://github.com/EduardoSoutello/makerops/releases/download/v1.0.0/MakerOps-Setup-1.0.0.exe) |
 
-- **Desktop & Empacotamento:** Electron + `electron-builder` (Instalador NSIS e Executável Portátil Windows)
-- **Frontend:** React 18, Vite 5, Three.js, `imagetracerjs`, `jszip`, Lucide React
-- **Banco de Dados Local:** SQLite via `sql.js`
+> **Ver todas as versões:** [GitHub Releases](https://github.com/EduardoSoutello/makerops/releases)
+>
+> **Nota do Windows SmartScreen:** por ser um aplicativo open-source sem certificado pago de assinatura de código, o Windows pode exibir o aviso *"O Windows protegeu o computador"*. Clique em **Mais informações** → **Executar assim mesmo**.
 
-## Comandos
+---
+
+## Principais Funcionalidades
+
+### Gestão de Produção & Estoque
+- **Painel Geral (Dashboard):** resumo consolidado da tarifa real de kW/h, estoque total de filamentos (g/kg), insumos gerais, alertas de reposição, faturamento, lucro líquido e backup rápido em 1 clique.
+- **Energia (kW/h):** calcula o custo real do kW/h a partir da sua conta de luz (`(Fatura + Taxas) ÷ kWh`) ou valor manual, mantém histórico e alimenta automaticamente a Calculadora 3D.
+- **Filamentos (Controle em Gramas):** cadastro completo de bobinas (material, marca, cor visual, R$/kg, peso inicial, saldo restante e alerta mínimo), baixa rápida, reposição e extrato detalhado de movimentações.
+- **Estoque Geral com Custo Médio Ponderado:** controle de argolas, ímãs, parafusos, embalagens e outros insumos com reposição por lotes e recálculo automático do custo médio ponderado.
+- **Impressões 3D & Orçamentos:** acompanhe pedidos em qualquer etapa (`Orçamento`, `Na Fila`, `Imprimindo`, `Concluído`, `Cancelado`), dê **baixa automática** ou **estorne** filamentos e insumos, e clique em **Editar Orçamento** para reabrir o registro completo direto na **Calculadora 3D** (com recálculo em tempo real e datas no fuso horário local).
+- **Histórico de Saídas:** linha do tempo unificada de todas as movimentações de filamentos e insumos (manuais, por orçamento ou automáticas da impressora).
+
+### Integração Bambu Studio & Bambu Lab
+- **Monitoramento ao vivo via LAN (MQTT TLS):** acompanha progresso, temperaturas, camada atual, tempo restante e bandejas do AMS em tempo real.
+- **Leitura automática de `.3mf` via FTPS:** ao concluir uma impressão (`RUNNING → FINISH`), o MakerOps baixa o arquivo `.gcode.3mf` direto da impressora com timeout por inatividade (suportando arquivos grandes), extrai os gramas exatos por slot do AMS e dá **baixa automática** nas bobinas vinculadas com trava anti-duplicidade.
+- **Pasta Monitorada & Abertura em 1 Clique:** detecta novos arquivos `.3mf` / `.gcode` e envia direto para a Calculadora 3D, além de abrir projetos no Bambu Studio.
+
+### Laboratório 3D Tentak Integrado
+- **Calculadora de Custos 3D:** leitura de `.3mf` / `.stl` / `.gcode`, visualizador 3D interativo (Three.js), múltiplos filamentos vinculados ao estoque, insumos do Estoque Geral, pintura/acabamento, margem de lucro, orçamento pronto para WhatsApp e edição direta de orçamentos salvos.
+- **Imagem → SVG:** vetorizador integrado para logotipos e silhuetas.
+- **Extrusor SVG → 3MF:** gera modelos 3D prontos para fatiar a partir de SVGs.
+- **Criador de Chaveiros 3D:** montagem rápida de chaveiros personalizados com base, argola e envio direto para a Calculadora 3D.
+
+### Acesso Mobile & Sincronização
+- **Acesso Mobile na Rede Local (QR Code):** servidor HTTP/RPC embutido com autenticação por token para consultar e operar o MakerOps pelo celular na mesma rede Wi-Fi.
+- **Modo Nuvem Opcional (Firebase + Equipe):** sincronize estoque, filamentos, orçamentos, vínculos do AMS e a configuração da Bambu Lab (com `Access Code` cifrado em AES-256-GCM) entre computador, web e celular.
+
+---
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  UI["React 18 + Vite (Renderer)"] -->|IPC seguro| MAIN["Electron Main Process"]
+  MAIN --> DB["SQLite Local (AppData/Roaming/MakerOps)"]
+  MAIN --> BAMBU["BambuService (MQTT TLS + FTPS)"]
+  MAIN --> LAN["Servidor LAN HTTP/RPC + QR Code"]
+  UI -. Opcional .-> CLOUD["Firebase Auth + Firestore (AES-256-GCM)"]
+```
+
+---
+
+## Segurança e Privacidade
+
+- **Local-first:** por padrão, o banco SQLite fica salvo em `%APPDATA%\MakerOps\makerops.sqlite` (preservado automaticamente ao atualizar o instalador; no portátil fica em `data/makerops.sqlite` ao lado do executável).
+- **Credenciais cifradas:** o `Access Code` da Bambu Lab é protegido localmente pelo cofre do sistema (`safeStorage`) e, quando o modo nuvem Firebase está ativo, é sincronizado exclusivamente em formato cifrado (**AES-256-GCM + PBKDF2-SHA256** por `workspaceUid`).
+- **Isolamento Electron:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` e validação de links externos.
+- **Rede local segura:** autenticação por token com comparação em tempo constante (`timingSafeEqual`), rate-limit contra tentativas inválidas e bloqueio de execução remota de binários pela LAN.
+
+---
+
+## Desenvolvimento e Build
+
+### Pré-requisitos
+- **Node.js 20+** e **npm**
+- **Windows 10/11 (x64)** para empacotamento NSIS/Portátil
+
+### Rodando localmente
 
 ```bash
+git clone https://github.com/EduardoSoutello/makerops.git
+cd makerops
 npm install
-npm run test:db     # Executa os testes automatizados (SQLite, LAN e segurança)
+npm run test:db     # Executa os testes automatizados (SQLite, LAN, BambuService e segurança)
 npm run desktop     # Compila o frontend e abre o app desktop Electron
+```
+
+### Gerando os executáveis Windows
+
+```bash
 npm run dist        # Gera o instalador Windows (NSIS) em release/
 npm run dist:all    # Gera o instalador NSIS e o executável portátil em release/
 ```
 
+### Ativando o Modo Nuvem (Firebase — Opcional)
 
-## Modo Nuvem (Firebase + Vercel — Opcional)
+1. Crie um projeto no [Firebase Console](https://console.firebase.google.com/) e ative **Authentication** e **Cloud Firestore**.
+2. Aplique as regras de segurança de [firestore.rules](./firestore.rules) (cada conta acessa apenas `users/{uid}/**`).
+3. Copie `.env.example` para `.env.local` e preencha suas variáveis `VITE_FIREBASE_*` (nunca commite `.env.local`).
 
-O MakerOps funciona **100% offline com SQLite local por padrão** no Desktop. Se quiser sincronizar seus dados entre computador e celular de qualquer lugar (fora do Wi-Fi local), você pode ativar o modo **Firebase (Auth + Firestore)** e publicar a interface web na **Vercel**:
-
-1. Crie um projeto no [Firebase Console](https://console.firebase.google.com/).
-2. Ative **Authentication** (E-mail/Senha e/ou Google) e **Cloud Firestore**.
-3. Publique as regras de segurança contidas em [firestore.rules](./firestore.rules) (cada usuário acessa somente `users/{uid}/**`).
-4. Copie `.env.example` para `.env.local` (local) ou configure as mesmas variáveis `VITE_FIREBASE_*` em **Project Settings → Environment Variables** na Vercel.
-5. Em **Authentication → Settings → Authorized domains**, adicione o domínio publicado na Vercel.
-
-> **Segurança:** nunca commite `.env` ou `.env.local`. As configurações da impressora Bambu Lab (`printer_access_code`, executável e pasta monitorada) **nunca são enviadas ao Firebase** — permanecem 100% locais no computador via `safeStorage`.
+---
 
 ## Licença
 
-Distribuído sob a licença **MIT**. Veja o arquivo [LICENSE](./LICENSE) para mais detalhes.
+Distribuído sob a licença **MIT**. Consulte o arquivo [LICENSE](./LICENSE) para mais detalhes.
