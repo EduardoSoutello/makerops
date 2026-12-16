@@ -67,7 +67,9 @@ jobs:
           npm run test:db
 
       - name: Compilar instalador NSIS e executável portátil
-        run: npm run dist:all
+        run: |
+          npm run build
+          npx electron-builder --win nsis portable --publish never
 
       - name: Gerar arquivo SHA256SUMS.txt para verificação de integridade
         shell: pwsh
