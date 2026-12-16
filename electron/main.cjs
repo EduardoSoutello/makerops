@@ -4,12 +4,14 @@ const path = require('path')
 const fs = require('fs')
 const { TentakDatabase } = require('./database.cjs')
 const { BambuService } = require('./bambuService.cjs')
+const { UpdateService } = require('./updateService.cjs')
 const { encryptCloudSecret, decryptCloudSecret } = require('./bambuCrypto.cjs')
 const { LanServer } = require('./lanServer.cjs')
 
 let mainWindow = null
 let db = null
 let bambu = null
+let updateService = null
 let lanServer = null
 let desktopUiServer = null
 let desktopUiOrigin = null
@@ -551,6 +553,68 @@ function registerIpcHandlers() {
     if (!lanServer) return { running: false, addresses: [] }
     lanServer.regenerateToken()
     return lanServer.getStatus()
+  })
+
+  // Atualizações automáticas (GitHub Releases + verificação SHA-256)
+  if (!updateService) {
+    updateService = new UpdateService({ currentVersion: app.getVersion() })
+  }
+  ipcMain.handle('update:getAppVersion', () => app.getVersion())
+  ipcMain.handle('update:check', async () => {
+    try {
+      return await updateService.checkForUpdates()
+    } catch (err) {
+      return {
+        currentVersion: app.getVersion(),
+        latestVersion: app.getVersion(),
+        hasUpdate: false,
+        error: err?.message || 'Não foi possível verificar atualizações.'
+      }
+    }
+  })
+  ipcMain.handle('update:downloadAndInstall', async (_e, updateInfo) => {
+    const sendProgress = (payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('update:progress', payload)
+      }
+    }
+    try {
+      const downloaded = await updateService.downloadInstaller(updateInfo, { onProgress: sendProgress })
+      sendProgress({
+        stage: 'installing',
+        percent: 100,
+        downloadedBytes: downloaded.size,
+        totalBytes: downloaded.size,
+        message: 'Abrindo o instalador da nova versão...'
+      })
+      const openErr = await shell.openPath(downloaded.filePath)
+      if (openErr) {
+        throw new Error(`Não foi possível abrir o instalador: ${openErr}`)
+      }
+      setTimeout(() => {
+        app.quit()
+      }, 900)
+      return { ok: true, filePath: downloaded.filePath, sha256: downloaded.sha256 }
+    } catch (err) {
+      sendProgress({
+        stage: 'error',
+        percent: 0,
+        message: err?.message || 'Erro ao baixar ou iniciar a atualização.'
+      })
+      return { ok: false, error: err?.message || 'Erro ao baixar ou iniciar a atualização.' }
+    }
+  })
+  ipcMain.handle('update:cancelDownload', () => {
+    if (updateService) updateService.cancelDownload()
+    return { ok: true }
+  })
+  ipcMain.handle('update:openReleasePage', async (_e, url) => {
+    const safeUrl = String(url || '').trim()
+    if (!/^https:\/\/github\.com\/EduardoSoutello\/makerops\b/i.test(safeUrl)) {
+      return { ok: false, error: 'URL de release inválida.' }
+    }
+    await shell.openExternal(safeUrl)
+    return { ok: true }
   })
 }
 

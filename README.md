@@ -104,6 +104,23 @@ npm run dist:all    # Gera o instalador NSIS e o executável portátil em releas
 
 ---
 
+## Atualizações Automáticas e CI/CD
+
+O MakerOps conta com pipeline automatizado no **GitHub Actions** e verificador de atualizações integrado ao aplicativo desktop:
+
+- **CI (`.github/workflows/ci.yml`):** a cada push ou pull request na `main`, executa a auditoria de canais IPC, a suíte de testes automatizados (`npm run test:db`) e o build de produção.
+- **CD (`.github/workflows/release.yml`):** ao publicar uma nova tag semântica (ex.: `v1.0.1`, `v1.1.0`) ou acionar manualmente em **Actions → CD — Build e Release Windows**, o GitHub Actions compila o instalador Windows e o portátil, gera `SHA256SUMS.txt` e publica a **GitHub Release** automaticamente.
+- **Pop-up no aplicativo:** ao abrir o MakerOps (ou clicar em **Verificar atualizações** na barra lateral), o app detecta novas releases, exibe um pop-up com o botão **Saiba mais** (mostrando as novidades da versão) e, ao clicar em **Atualizar agora**, baixa o instalador com barra de progresso, valida a integridade **SHA-256** e inicia a instalação preservando todos os seus dados.
+
+### Como lançar uma nova versão
+
+```bash
+npm version patch   # ou minor / major (atualiza package.json e cria a tag vX.Y.Z)
+git push origin main --follow-tags
+```
+
+---
+
 ## Licença
 
 Distribuído sob a licença **MIT**. Consulte o arquivo [LICENSE](./LICENSE) para mais detalhes.

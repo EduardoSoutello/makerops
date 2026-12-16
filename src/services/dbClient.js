@@ -511,7 +511,25 @@ export const dbClient = {
   lanSelectIp: (ip) => (isElectron ? window.tentakDB.lanSelectIp(ip) : Promise.resolve({ running: false })),
   lanRegenerateToken: () => (isElectron ? window.tentakDB.lanRegenerateToken() : Promise.resolve({ running: false })),
   onLanDataChanged: (cb) =>
-    isElectron && window.tentakDB.onLanDataChanged ? window.tentakDB.onLanDataChanged(cb) : () => {}
+    isElectron && window.tentakDB.onLanDataChanged ? window.tentakDB.onLanDataChanged(cb) : () => {},
+
+  // Atualizações automáticas — SEMPRE Desktop
+  updateGetAppVersion: () =>
+    isElectron && window.tentakDB.updateGetAppVersion ? window.tentakDB.updateGetAppVersion() : Promise.resolve('1.0.0'),
+  updateCheck: () =>
+    isElectron && window.tentakDB.updateCheck
+      ? window.tentakDB.updateCheck()
+      : Promise.resolve({ currentVersion: '1.0.0', latestVersion: '1.0.0', hasUpdate: false }),
+  updateDownloadAndInstall: (info) =>
+    isElectron && window.tentakDB.updateDownloadAndInstall
+      ? window.tentakDB.updateDownloadAndInstall(info)
+      : Promise.resolve({ ok: false, error: 'Disponível apenas no aplicativo desktop.' }),
+  updateCancelDownload: () =>
+    isElectron && window.tentakDB.updateCancelDownload ? window.tentakDB.updateCancelDownload() : Promise.resolve({ ok: true }),
+  updateOpenReleasePage: (url) =>
+    isElectron && window.tentakDB.updateOpenReleasePage ? window.tentakDB.updateOpenReleasePage(url) : Promise.resolve({ ok: false }),
+  onUpdateProgress: (cb) =>
+    isElectron && window.tentakDB.onUpdateProgress ? window.tentakDB.onUpdateProgress(cb) : () => {}
 }
 
 export function formatBRL(val) {

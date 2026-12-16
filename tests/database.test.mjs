@@ -634,3 +634,102 @@ test('Firestore client gera timestamps com fuso local do usuario e nao UTC', () 
   assert.doesNotMatch(nowIsoBlock, /toISOString\s*\(/)
   assert.match(nowIsoBlock, /getTimezoneOffset/)
 })
+
+
+test('UpdateService compara semver, detecta release, baixa instalador e valida SHA-256', async () => {
+  const http = require('http')
+  const crypto = require('crypto')
+  const { UpdateService, compareSemver } = require('../electron/updateService.cjs')
+
+  assert.equal(compareSemver('1.0.1', '1.0.0'), 1)
+  assert.equal(compareSemver('1.10.0', '1.2.0'), 1)
+  assert.equal(compareSemver('v1.0.0', '1.0.0'), 0)
+  assert.equal(compareSemver('0.9.9', '1.0.0'), -1)
+
+  const fakeExeContent = Buffer.from('MZ-FAKE-MAKEROPS-INSTALLER-PAYLOAD-FOR-TEST')
+  const validSha = crypto.createHash('sha256').update(fakeExeContent).digest('hex')
+  let serveCorruptedSha = false
+
+  const server = http.createServer((req, res) => {
+    const addr = server.address()
+    const base = `http://127.0.0.1:${addr.port}`
+    if (req.url === '/repos/EduardoSoutello/makerops/releases/latest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          tag_name: 'v1.1.0',
+          name: 'MakerOps v1.1.0',
+          body: '### Novidades\n- Pop-up de atualização automática\n- Verificação SHA-256',
+          html_url: 'https://github.com/EduardoSoutello/makerops/releases/tag/v1.1.0',
+          published_at: '2026-12-16T22:00:00Z',
+          assets: [
+            {
+              name: 'MakerOps-Setup-1.1.0.exe',
+              size: fakeExeContent.length,
+              browser_download_url: `${base}/download/MakerOps-Setup-1.1.0.exe`
+            },
+            {
+              name: 'SHA256SUMS.txt',
+              size: 120,
+              browser_download_url: `${base}/download/SHA256SUMS.txt`
+            }
+          ]
+        })
+      )
+      return
+    }
+    if (req.url === '/download/MakerOps-Setup-1.1.0.exe') {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': fakeExeContent.length
+      })
+      res.end(fakeExeContent)
+      return
+    }
+    if (req.url === '/download/SHA256SUMS.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      const hashToSend = serveCorruptedSha ? '0'.repeat(64) : validSha
+      res.end(`${hashToSend}  MakerOps-Setup-1.1.0.exe\n`)
+      return
+    }
+    res.writeHead(404)
+    res.end('not found')
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'makerops-upd-test-'))
+
+  try {
+    const svc = new UpdateService({
+      currentVersion: '1.0.0',
+      apiBaseUrl: `http://127.0.0.1:${port}`,
+      allowLocalHttp: true
+    })
+
+    const info = await svc.checkForUpdates()
+    assert.equal(info.hasUpdate, true)
+    assert.equal(info.latestVersion, '1.1.0')
+    assert.match(info.releaseNotes, /Pop-up de atualização automática/)
+
+    const stages = []
+    const downloaded = await svc.downloadInstaller(info, {
+      destDir: tmpDir,
+      onProgress: (p) => stages.push(p.stage)
+    })
+    assert.equal(downloaded.sha256, validSha)
+    assert.equal(fs.existsSync(downloaded.filePath), true)
+    assert.ok(stages.includes('downloading'))
+    assert.ok(stages.includes('verifying'))
+
+    // Deve rejeitar quando o SHA-256 não bater
+    serveCorruptedSha = true
+    await assert.rejects(
+      () => svc.downloadInstaller(info, { destDir: tmpDir }),
+      /SHA-256/i
+    )
+  } finally {
+    server.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

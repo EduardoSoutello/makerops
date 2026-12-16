@@ -17,7 +17,9 @@ import {
   Cloud,
   Users,
   LogOut,
-  History
+  History,
+  RefreshCw,
+  Sparkles
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import EnergyPage from './pages/EnergyPage'
@@ -33,6 +35,7 @@ import LabVectorizer from './components/LabVectorizer'
 import LabSvg3MF from './components/LabSvg3MF'
 import LabKeychain from './components/LabKeychain'
 import CloudAuthView from './components/CloudAuthView'
+import UpdateModal from './components/UpdateModal'
 import { dbClient } from './services/dbClient'
 import { subscribeAuth, logoutFirebase, isFirebaseConfigured } from './services/firebaseConfig'
 
@@ -95,6 +98,13 @@ export default function App() {
   const [authReady, setAuthReady] = useState(!dbClient.isWebMode || !isFirebaseConfigured())
   const [cloudModalOpen, setCloudModalOpen] = useState(false)
   const [webPreviewBypass, setWebPreviewBypass] = useState(false)
+  const [appVersion, setAppVersion] = useState('1.0.0')
+  const [updateInfo, setUpdateInfo] = useState(null)
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [updateProgress, setUpdateProgress] = useState(null)
+  const [updateError, setUpdateError] = useState('')
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [updateStatusNote, setUpdateStatusNote] = useState('')
 
   const reloadSharedDb = async () => {
     const [energy, fils, invs, pStatus, links] = await Promise.all([
@@ -132,6 +142,85 @@ export default function App() {
       reloadSharedDb()
     })
     return () => unsubAuth()
+  }, [])
+
+  const runUpdateCheck = async ({ manual = false } = {}) => {
+    if (!dbClient.isElectron || checkingUpdate) return
+    setCheckingUpdate(true)
+    setUpdateError('')
+    if (manual) setUpdateStatusNote('Verificando...')
+    try {
+      const res = await dbClient.updateCheck()
+      if (res?.currentVersion) setAppVersion(res.currentVersion)
+      if (res?.hasUpdate) {
+        setUpdateInfo(res)
+        setUpdateStatusNote('')
+        const ignored = window.localStorage.getItem('makerops_ignored_update_version')
+        if (manual || ignored !== res.latestVersion) {
+          setUpdateModalOpen(true)
+        }
+      } else if (manual) {
+        setUpdateStatusNote(res?.error ? 'Falha ao verificar' : `Você está na última versão (v${res?.currentVersion || appVersion})`)
+        setTimeout(() => setUpdateStatusNote(''), 4500)
+      }
+    } catch {
+      if (manual) {
+        setUpdateStatusNote('Sem conexão para verificar')
+        setTimeout(() => setUpdateStatusNote(''), 4500)
+      }
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
+  const handleAcceptUpdate = async () => {
+    if (!updateInfo) return
+    setUpdateError('')
+    setUpdateProgress({
+      stage: 'downloading',
+      percent: 0,
+      downloadedBytes: 0,
+      totalBytes: updateInfo.assetSize || 0,
+      message: 'Iniciando download...'
+    })
+    const res = await dbClient.updateDownloadAndInstall(updateInfo)
+    if (!res?.ok) {
+      setUpdateProgress(null)
+      setUpdateError(res?.error || 'Não foi possível concluir a atualização.')
+    }
+  }
+
+  const handleCancelUpdateDownload = async () => {
+    await dbClient.updateCancelDownload()
+    setUpdateProgress(null)
+    setUpdateError('Download cancelado.')
+  }
+
+  const handleIgnoreUpdateVersion = (ver) => {
+    try {
+      window.localStorage.setItem('makerops_ignored_update_version', String(ver || ''))
+    } catch {}
+    setUpdateModalOpen(false)
+  }
+
+  useEffect(() => {
+    if (!dbClient.isElectron) return
+    dbClient.updateGetAppVersion().then((v) => {
+      if (v) setAppVersion(v)
+    })
+    const unsubProgress = dbClient.onUpdateProgress((payload) => {
+      setUpdateProgress(payload)
+      if (payload?.stage === 'error') {
+        setUpdateError(payload.message || 'Erro ao baixar atualização.')
+      }
+    })
+    const timer = setTimeout(() => {
+      runUpdateCheck({ manual: false })
+    }, 3500)
+    return () => {
+      clearTimeout(timer)
+      unsubProgress()
+    }
   }, [])
 
   useEffect(() => {
@@ -415,8 +504,38 @@ export default function App() {
               )}
             </>
           )}
+          {dbClient.isElectron && (
+            <button
+              type="button"
+              className={`tm-btn tm-btn-sm ${updateInfo?.hasUpdate ? 'tm-btn-primary' : 'tm-btn-secondary'}`}
+              style={{ width: '100%', justifyContent: 'center', marginBottom: 6 }}
+              disabled={checkingUpdate}
+              onClick={() => {
+                if (updateInfo?.hasUpdate) {
+                  setUpdateModalOpen(true)
+                } else {
+                  runUpdateCheck({ manual: true })
+                }
+              }}
+            >
+              {updateInfo?.hasUpdate ? (
+                <>
+                  <Sparkles size={14} /> Atualização v{updateInfo.latestVersion}
+                </>
+              ) : (
+                <>
+                  <RefreshCw size={14} /> {checkingUpdate ? 'Verificando...' : 'Verificar atualizações'}
+                </>
+              )}
+            </button>
+          )}
+          {updateStatusNote && (
+            <small style={{ display: 'block', marginBottom: 6, opacity: 0.85, textAlign: 'center' }}>
+              {updateStatusNote}
+            </small>
+          )}
           <small>
-            MakerOps • v1.0.0
+            MakerOps • v{appVersion}
             {dbClient.getStorageMode() === 'firebase'
               ? dbClient.getWorkspaceInfo().isShared
                 ? ' • Equipe'
@@ -578,6 +697,19 @@ export default function App() {
           storageMode={dbClient.getStorageMode()}
           onClose={() => setCloudModalOpen(false)}
           onAuthChanged={() => reloadSharedDb()}
+        />
+      )}
+
+      {updateModalOpen && updateInfo && (
+        <UpdateModal
+          updateInfo={updateInfo}
+          progress={updateProgress}
+          error={updateError}
+          onAccept={handleAcceptUpdate}
+          onCancelDownload={handleCancelUpdateDownload}
+          onLater={() => setUpdateModalOpen(false)}
+          onIgnoreVersion={handleIgnoreUpdateVersion}
+          onOpenReleasePage={(url) => dbClient.updateOpenReleasePage(url)}
         />
       )}
     </div>

@@ -80,5 +80,17 @@ contextBridge.exposeInMainWorld('tentakDB', {
     const listener = (_e, data) => cb(data)
     ipcRenderer.on('bambu:printFinished', listener)
     return () => ipcRenderer.removeListener('bambu:printFinished', listener)
+  },
+
+  // Atualizações automáticas (GitHub Releases)
+  updateGetAppVersion: () => ipcRenderer.invoke('update:getAppVersion'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateDownloadAndInstall: (updateInfo) => ipcRenderer.invoke('update:downloadAndInstall', updateInfo),
+  updateCancelDownload: () => ipcRenderer.invoke('update:cancelDownload'),
+  updateOpenReleasePage: (url) => ipcRenderer.invoke('update:openReleasePage', url),
+  onUpdateProgress: (cb) => {
+    const listener = (_e, data) => cb(data)
+    ipcRenderer.on('update:progress', listener)
+    return () => ipcRenderer.removeListener('update:progress', listener)
   }
 })
