@@ -856,13 +856,166 @@ export const firestoreClient = {
     return record
   },
 
+  // ==================== GRAVAÇÃO A LASER ====================
+  async getLaserSettings(uid) {
+    const { db } = requireDbAndUid(uid)
+    const snap = await getDoc(userDoc(db, uid, 'settings', 'laser'))
+    if (!snap.exists()) {
+      return {
+        id: 1,
+        machine_name: 'Gravadora a Laser',
+        default_hourly_rate: 30,
+        default_profit_margin: 100,
+        notes: ''
+      }
+    }
+    return { id: 1, machine_name: 'Gravadora a Laser', default_hourly_rate: 30, default_profit_margin: 100, ...snap.data() }
+  },
+
+  async saveLaserSettings(uid, payload = {}) {
+    const { db } = requireDbAndUid(uid)
+    const record = {
+      id: 1,
+      machine_name: String(payload.machine_name || 'Gravadora a Laser').trim() || 'Gravadora a Laser',
+      default_hourly_rate: Number(Math.max(0, Number(payload.default_hourly_rate) || 0).toFixed(2)),
+      default_profit_margin: Number(Math.max(0, Number(payload.default_profit_margin) || 0).toFixed(2)),
+      notes: String(payload.notes || '').trim(),
+      updated_at: nowIso()
+    }
+    await setDoc(userDoc(db, uid, 'settings', 'laser'), record, { merge: true })
+    return record
+  },
+
+  async listLaserJobs(uid) {
+    const { db } = requireDbAndUid(uid)
+    const snap = await getDocs(userCol(db, uid, 'laser_jobs'))
+    const list = snap.docs.map(mapDoc)
+    list.sort((a, b) => toTimestampMs(b.created_at) - toTimestampMs(a.created_at))
+    return list
+  },
+
+  async createLaserJob(uid, data = {}) {
+    const { db } = requireDbAndUid(uid)
+    const qty = Math.max(1, Math.round(Number(data.quantity) || 1))
+    const hours = Math.max(0, Number(data.engraving_hours) || 0)
+    const minutes = Math.max(0, Number(data.engraving_minutes) || 0)
+    const totalTimeMinutes =
+      data.total_time_minutes !== undefined && data.total_time_minutes !== null && data.total_time_minutes !== ''
+        ? Math.max(0, Number(data.total_time_minutes) || 0)
+        : Number((hours * 60 + minutes).toFixed(2))
+    const hourlyRate = Math.max(0, Number(data.hourly_rate) || 0)
+    const materialCost = Math.max(0, Number(data.material_cost) || 0)
+    const extraCosts = Math.max(0, Number(data.extra_costs) || 0)
+    const profitMargin = Math.max(0, Number(data.profit_margin ?? 100) || 0)
+    const unitEngravingCost = (totalTimeMinutes / 60) * hourlyRate
+    const engravingCost = Number((unitEngravingCost * qty).toFixed(2))
+    const totalCost = Number(((unitEngravingCost + materialCost + extraCosts) * qty).toFixed(2))
+    const suggestedSalePrice = Number((totalCost * (1 + profitMargin / 100)).toFixed(2))
+    const salePrice =
+      data.sale_price !== undefined && data.sale_price !== null && data.sale_price !== ''
+        ? Number(Math.max(0, Number(data.sale_price) || 0).toFixed(2))
+        : suggestedSalePrice
+    const netProfit = Number((salePrice - totalCost).toFixed(2))
+    const now = nowIso()
+
+    const record = {
+      title: String(data.title || 'Gravação a Laser').trim() || 'Gravação a Laser',
+      client_name: String(data.client_name || '').trim(),
+      material: String(data.material || '').trim(),
+      status: String(data.status || 'concluido').trim() || 'concluido',
+      quantity: qty,
+      engraving_hours: hours,
+      engraving_minutes: minutes,
+      total_time_minutes: totalTimeMinutes,
+      hourly_rate: Number(hourlyRate.toFixed(2)),
+      engraving_cost: engravingCost,
+      material_cost: Number(materialCost.toFixed(2)),
+      extra_costs: Number(extraCosts.toFixed(2)),
+      total_cost: totalCost,
+      profit_margin: Number(profitMargin.toFixed(2)),
+      sale_price: salePrice,
+      net_profit: netProfit,
+      notes: String(data.notes || '').trim(),
+      created_at: now,
+      updated_at: now
+    }
+    const ref = await addDoc(userCol(db, uid, 'laser_jobs'), record)
+    return { id: ref.id, ...record }
+  },
+
+  async updateLaserJob(uid, id, data = {}) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'laser_jobs', id)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) throw new Error('Gravação a laser não encontrada.')
+    const prev = snap.data() || {}
+    const qty = Math.max(1, Math.round(Number(data.quantity ?? prev.quantity ?? 1) || 1))
+    const hours = Math.max(0, Number(data.engraving_hours ?? prev.engraving_hours ?? 0) || 0)
+    const minutes = Math.max(0, Number(data.engraving_minutes ?? prev.engraving_minutes ?? 0) || 0)
+    const totalTimeMinutes =
+      data.total_time_minutes !== undefined && data.total_time_minutes !== null && data.total_time_minutes !== ''
+        ? Math.max(0, Number(data.total_time_minutes) || 0)
+        : Number((hours * 60 + minutes).toFixed(2))
+    const hourlyRate = Math.max(0, Number(data.hourly_rate ?? prev.hourly_rate ?? 30) || 0)
+    const materialCost = Math.max(0, Number(data.material_cost ?? prev.material_cost ?? 0) || 0)
+    const extraCosts = Math.max(0, Number(data.extra_costs ?? prev.extra_costs ?? 0) || 0)
+    const profitMargin = Math.max(0, Number(data.profit_margin ?? prev.profit_margin ?? 100) || 0)
+    const unitEngravingCost = (totalTimeMinutes / 60) * hourlyRate
+    const engravingCost = Number((unitEngravingCost * qty).toFixed(2))
+    const totalCost = Number(((unitEngravingCost + materialCost + extraCosts) * qty).toFixed(2))
+    const suggestedSalePrice = Number((totalCost * (1 + profitMargin / 100)).toFixed(2))
+    const salePrice =
+      data.sale_price !== undefined && data.sale_price !== null && data.sale_price !== ''
+        ? Number(Math.max(0, Number(data.sale_price) || 0).toFixed(2))
+        : suggestedSalePrice
+    const netProfit = Number((salePrice - totalCost).toFixed(2))
+
+    const updated = {
+      title: String(data.title ?? prev.title ?? 'Gravação a Laser').trim() || 'Gravação a Laser',
+      client_name: String(data.client_name ?? prev.client_name ?? '').trim(),
+      material: String(data.material ?? prev.material ?? '').trim(),
+      status: String(data.status ?? prev.status ?? 'concluido').trim() || 'concluido',
+      quantity: qty,
+      engraving_hours: hours,
+      engraving_minutes: minutes,
+      total_time_minutes: totalTimeMinutes,
+      hourly_rate: Number(hourlyRate.toFixed(2)),
+      engraving_cost: engravingCost,
+      material_cost: Number(materialCost.toFixed(2)),
+      extra_costs: Number(extraCosts.toFixed(2)),
+      total_cost: totalCost,
+      profit_margin: Number(profitMargin.toFixed(2)),
+      sale_price: salePrice,
+      net_profit: netProfit,
+      notes: String(data.notes ?? prev.notes ?? '').trim(),
+      updated_at: nowIso()
+    }
+    await updateDoc(ref, updated)
+    return { id: String(id), ...prev, ...updated }
+  },
+
+  async updateLaserJobStatus(uid, id, status) {
+    const { db } = requireDbAndUid(uid)
+    const ref = userDoc(db, uid, 'laser_jobs', id)
+    await updateDoc(ref, { status: String(status || 'concluido'), updated_at: nowIso() })
+    const snap = await getDoc(ref)
+    return snap.exists() ? mapDoc(snap) : null
+  },
+
+  async deleteLaserJob(uid, id) {
+    const { db } = requireDbAndUid(uid)
+    await deleteDoc(userDoc(db, uid, 'laser_jobs', id))
+    return { deleted: true }
+  },
+
   // ==================== DASHBOARD & BACKUP ====================
   async getDashboard(uid) {
-    const [energy, filaments, items, jobs] = await Promise.all([
+    const [energy, filaments, items, jobs, laserJobs] = await Promise.all([
       this.getEnergy(uid),
       this.listFilaments(uid, false),
       this.listInventory(uid),
-      this.listPrintJobs(uid)
+      this.listPrintJobs(uid),
+      this.listLaserJobs(uid)
     ])
 
     const totalFilamentGrams = filaments.reduce((s, f) => s + (Number(f.remaining_weight_g) || 0), 0)
@@ -879,8 +1032,16 @@ export const firestoreClient = {
 
     const completedJobs = jobs.filter((j) => j.status === 'concluido')
     const activeJobs = jobs.filter((j) => j.status === 'fila' || j.status === 'imprimindo')
-    const totalRevenue = completedJobs.reduce((s, j) => s + (Number(j.suggested_price) || 0), 0)
-    const totalCost = completedJobs.reduce((s, j) => s + (Number(j.total_cost) || 0), 0)
+    const printRevenue = completedJobs.reduce((s, j) => s + (Number(j.sale_price ?? j.suggested_price) || 0), 0)
+    const printCost = completedJobs.reduce((s, j) => s + (Number(j.total_cost) || 0), 0)
+    const printProfit = completedJobs.reduce(
+      (s, j) => s + (j.net_profit != null ? Number(j.net_profit) || 0 : (Number(j.sale_price ?? j.suggested_price) || 0) - (Number(j.total_cost) || 0)),
+      0
+    )
+
+    const completedLaserJobs = laserJobs.filter((j) => j.status === 'concluido')
+    const laserRevenue = completedLaserJobs.reduce((s, j) => s + (Number(j.sale_price) || 0), 0)
+    const laserProfit = completedLaserJobs.reduce((s, j) => s + (Number(j.net_profit) || 0), 0)
 
     return {
       dbPath: 'Firebase Firestore (Nuvem)',
@@ -896,22 +1057,31 @@ export const firestoreClient = {
         totalJobs: jobs.length,
         activeJobsCount: activeJobs.length,
         completedJobsCount: completedJobs.length,
-        totalRevenue,
-        totalProfit: totalRevenue - totalCost
+        printRevenue: Number(printRevenue.toFixed(2)),
+        printProfit: Number((printProfit || printRevenue - printCost).toFixed(2)),
+        totalLaserJobs: laserJobs.length,
+        completedLaserCount: completedLaserJobs.length,
+        laserRevenue: Number(laserRevenue.toFixed(2)),
+        laserProfit: Number(laserProfit.toFixed(2)),
+        totalRevenue: Number((printRevenue + laserRevenue).toFixed(2)),
+        totalProfit: Number(((printProfit || printRevenue - printCost) + laserProfit).toFixed(2))
       },
       lowFilaments: lowFilaments.slice(0, 6),
       lowItems: lowItems.slice(0, 6),
-      recentJobs: jobs.slice(0, 6)
+      recentJobs: jobs.slice(0, 6),
+      recentLaserJobs: laserJobs.slice(0, 6)
     }
   },
 
   async exportBackup(uid) {
-    const [energy, energyHistory, filaments, inventory, jobs] = await Promise.all([
+    const [energy, energyHistory, filaments, inventory, jobs, laserSettings, laserJobs] = await Promise.all([
       this.getEnergy(uid),
       this.listEnergyHistory(uid, 100),
       this.listFilaments(uid, true),
       this.listInventory(uid),
-      this.listPrintJobs(uid)
+      this.listPrintJobs(uid),
+      this.getLaserSettings(uid),
+      this.listLaserJobs(uid)
     ])
     const snapshot = {
       app: 'MakerOps',
@@ -921,7 +1091,9 @@ export const firestoreClient = {
       energyHistory,
       filaments,
       inventory,
-      jobs
+      jobs,
+      laserSettings,
+      laserJobs
     }
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -1067,10 +1239,10 @@ export const firestoreClient = {
   // Migra dados locais (SQLite) ou backup JSON para a nuvem — NUNCA inclui bambu_settings / Access Code
   async migrateLocalSnapshot(
     uid,
-    { energy, energyHistory = [], filaments = [], filamentMovements = [], inventory = [], inventoryMovements = [], jobs = [] }
+    { energy, energyHistory = [], filaments = [], filamentMovements = [], inventory = [], inventoryMovements = [], jobs = [], laserSettings = null, laserJobs = [] }
   ) {
     const { db } = requireDbAndUid(uid)
-    let migrated = { energy: false, filaments: 0, inventory: 0, jobs: 0, movements: 0 }
+    let migrated = { energy: false, filaments: 0, inventory: 0, jobs: 0, laserJobs: 0, movements: 0 }
 
     if (energy) {
       await setDoc(userDoc(db, uid, 'settings', 'energy'), { ...energy, id: 1, updated_at: nowIso() }, { merge: true })
@@ -1136,6 +1308,17 @@ export const firestoreClient = {
       const docId = String(localId || '').startsWith('local-') ? String(localId) : `local-${localId}`
       await setDoc(userDoc(db, uid, 'print_jobs', docId), { ...rest, updated_at: nowIso() }, { merge: true })
       migrated.jobs += 1
+    }
+
+    if (laserSettings) {
+      await setDoc(userDoc(db, uid, 'settings', 'laser'), { ...laserSettings, id: 1, updated_at: nowIso() }, { merge: true })
+    }
+
+    for (const ljob of laserJobs) {
+      const { id: localId, ...rest } = ljob
+      const docId = String(localId || '').startsWith('local-') ? String(localId) : `local-${localId}`
+      await setDoc(userDoc(db, uid, 'laser_jobs', docId), { ...rest, updated_at: nowIso() }, { merge: true })
+      migrated.laserJobs += 1
     }
 
     return migrated

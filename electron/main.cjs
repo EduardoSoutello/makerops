@@ -346,6 +346,15 @@ function registerIpcHandlers() {
   ipcMain.handle('db:restorePrintJobFilaments', (_e, id) => db.restorePrintJobFilaments(id))
   ipcMain.handle('db:deletePrintJob', (_e, id) => db.deletePrintJob(id))
 
+  // Gravação a Laser
+  ipcMain.handle('db:getLaserSettings', () => db.getLaserSettings())
+  ipcMain.handle('db:saveLaserSettings', (_e, payload) => db.saveLaserSettings(payload))
+  ipcMain.handle('db:listLaserJobs', () => db.listLaserJobs())
+  ipcMain.handle('db:createLaserJob', (_e, data) => db.createLaserJob(data))
+  ipcMain.handle('db:updateLaserJob', (_e, id, data) => db.updateLaserJob(id, data))
+  ipcMain.handle('db:updateLaserJobStatus', (_e, id, status) => db.updateLaserJobStatus(id, status))
+  ipcMain.handle('db:deleteLaserJob', (_e, id) => db.deleteLaserJob(id))
+
   // ==================== BAMBU STUDIO & LAN MQTT ====================
   ipcMain.handle('bambu:getSettings', () => {
     return maskBambuSettings(db.getBambuSettings())

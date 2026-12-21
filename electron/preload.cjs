@@ -47,6 +47,14 @@ contextBridge.exposeInMainWorld('tentakDB', {
   restorePrintJobFilaments: (id) => ipcRenderer.invoke('db:restorePrintJobFilaments', id),
   deletePrintJob: (id) => ipcRenderer.invoke('db:deletePrintJob', id),
 
+  getLaserSettings: () => ipcRenderer.invoke('db:getLaserSettings'),
+  saveLaserSettings: (payload) => ipcRenderer.invoke('db:saveLaserSettings', payload),
+  listLaserJobs: () => ipcRenderer.invoke('db:listLaserJobs'),
+  createLaserJob: (data) => ipcRenderer.invoke('db:createLaserJob', data),
+  updateLaserJob: (id, data) => ipcRenderer.invoke('db:updateLaserJob', id, data),
+  updateLaserJobStatus: (id, status) => ipcRenderer.invoke('db:updateLaserJobStatus', id, status),
+  deleteLaserJob: (id) => ipcRenderer.invoke('db:deleteLaserJob', id),
+
   // Bambu Studio & LAN MQTT
   bambuGetSettings: () => ipcRenderer.invoke('bambu:getSettings'),
   bambuSaveSettings: (payload) => ipcRenderer.invoke('bambu:saveSettings', payload),

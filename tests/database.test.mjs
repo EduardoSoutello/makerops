@@ -733,3 +733,133 @@ test('UpdateService compara semver, detecta release, baixa instalador e valida S
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+
+test('Gravação a Laser: precificação por tempo x custo/hora, margem, lucro, persistência e Dashboard consolidado', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'makerops-laser-db-'))
+  const dbFile = path.join(tmpDir, 'laser-test.sqlite')
+  const wasmFile = path.resolve('node_modules/sql.js/dist/sql-wasm.wasm')
+
+  try {
+    const db = new TentakDatabase(dbFile, wasmFile)
+    await db.init()
+
+    // 1. Padrões iniciais e atualização de configurações da laser
+    const initialCfg = db.getLaserSettings()
+    assert.equal(initialCfg.default_hourly_rate, 30)
+    assert.equal(initialCfg.default_profit_margin, 100)
+
+    const updatedCfg = db.saveLaserSettings({
+      machine_name: 'Laser CO2 60W',
+      default_hourly_rate: 40,
+      default_profit_margin: 120
+    })
+    assert.equal(updatedCfg.machine_name, 'Laser CO2 60W')
+    assert.equal(updatedCfg.default_hourly_rate, 40)
+    assert.equal(updatedCfg.default_profit_margin, 120)
+
+    // 2. Precificação simples: 45 min (0.75h) x R$ 40/h = R$ 30 custo -> 100% margem = R$ 60 venda / R$ 30 lucro
+    const laser1 = db.createLaserJob({
+      title: 'Gravação Copo Térmico',
+      client_name: 'Carlos',
+      material: 'Inox',
+      status: 'concluido',
+      quantity: 1,
+      engraving_hours: 0,
+      engraving_minutes: 45,
+      hourly_rate: 40,
+      profit_margin: 100
+    })
+    assert.equal(laser1.total_time_minutes, 45)
+    assert.equal(laser1.engraving_cost, 30)
+    assert.equal(laser1.total_cost, 30)
+    assert.equal(laser1.sale_price, 60)
+    assert.equal(laser1.net_profit, 30)
+
+    // 3. Precificação com quantidade + material + extras: 2x (0.75h*40 + 5 + 2.5) = 75 custo -> 80% margem = 135 venda / 60 lucro
+    const laser2 = db.createLaserJob({
+      title: 'Placas MDF Personalizadas',
+      client_name: 'Ana',
+      material: 'MDF 3mm',
+      status: 'orcamento',
+      quantity: 2,
+      engraving_hours: 0,
+      engraving_minutes: 45,
+      hourly_rate: 40,
+      material_cost: 5,
+      extra_costs: 2.5,
+      profit_margin: 80
+    })
+    assert.equal(laser2.engraving_cost, 60)
+    assert.equal(laser2.total_cost, 75)
+    assert.equal(laser2.sale_price, 135)
+    assert.equal(laser2.net_profit, 60)
+
+    // 4. Edição com preço final personalizado e troca de status para concluido
+    const editedLaser2 = db.updateLaserJob(laser2.id, {
+      sale_price: 150,
+      status: 'concluido'
+    })
+    assert.equal(editedLaser2.sale_price, 150)
+    assert.equal(editedLaser2.net_profit, 75)
+    assert.equal(editedLaser2.status, 'concluido')
+
+    // 5. Impressão 3D concluída para validar soma consolidada no Dashboard
+    db.createPrintJob({
+      title: 'Chaveiro Tentak',
+      status: 'concluido',
+      quantity: 1,
+      total_cost: 10,
+      profit_margin: 100,
+      sale_price: 25,
+      net_profit: 15
+    })
+
+    // 6. Reabrir banco do disco e conferir Dashboard + persistência
+    const dbReloaded = new TentakDatabase(dbFile, wasmFile)
+    await dbReloaded.init()
+    const summary = dbReloaded.getDashboardSummary()
+    assert.equal(summary.stats.totalLaserJobs, 2)
+    assert.equal(summary.stats.completedLaserCount, 2)
+    assert.equal(summary.stats.laserRevenue, 210)
+    assert.equal(summary.stats.laserProfit, 105)
+    assert.equal(summary.stats.printRevenue, 25)
+    assert.equal(summary.stats.printProfit, 15)
+    assert.equal(summary.stats.totalRevenue, 235)
+    assert.equal(summary.stats.totalProfit, 120)
+
+    // 7. Exclusão
+    dbReloaded.deleteLaserJob(laser2.id)
+    assert.equal(dbReloaded.listLaserJobs().length, 1)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('Firestore client e LanServer expõem operações completas de gravação a laser', () => {
+  const firestoreSrc = fs.readFileSync(path.resolve('src/services/firestoreClient.js'), 'utf8')
+  for (const fn of [
+    'async getLaserSettings(',
+    'async saveLaserSettings(',
+    'async listLaserJobs(',
+    'async createLaserJob(',
+    'async updateLaserJob(',
+    'async updateLaserJobStatus(',
+    'async deleteLaserJob('
+  ]) {
+    assert.ok(firestoreSrc.includes(fn), `firestoreClient.js deve conter ${fn}`)
+  }
+
+  const lanSrc = fs.readFileSync(path.resolve('electron/lanServer.cjs'), 'utf8')
+  for (const rpc of [
+    'getLaserSettings:',
+    'saveLaserSettings:',
+    'listLaserJobs:',
+    'createLaserJob:',
+    'updateLaserJob:',
+    'updateLaserJobStatus:',
+    'deleteLaserJob:'
+  ]) {
+    assert.ok(lanSrc.includes(rpc), `lanServer.cjs deve conter ${rpc}`)
+  }
+})

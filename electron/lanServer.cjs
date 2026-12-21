@@ -93,6 +93,14 @@ class LanServer {
       restorePrintJobFilaments: (id) => db.restorePrintJobFilaments(id),
       deletePrintJob: (id) => db.deletePrintJob(id),
 
+      getLaserSettings: () => db.getLaserSettings(),
+      saveLaserSettings: (payload) => db.saveLaserSettings(payload),
+      listLaserJobs: () => db.listLaserJobs(),
+      createLaserJob: (data) => db.createLaserJob(data),
+      updateLaserJob: (id, data) => db.updateLaserJob(id, data),
+      updateLaserJobStatus: (id, status) => db.updateLaserJobStatus(id, status),
+      deleteLaserJob: (id) => db.deleteLaserJob(id),
+
       bambuGetSettings: () => {
         const cfg = db.getBambuSettings()
         if (!cfg) return null

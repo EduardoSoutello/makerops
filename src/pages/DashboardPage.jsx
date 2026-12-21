@@ -11,7 +11,9 @@ import {
   Calculator,
   Wand2,
   Box,
-  KeyRound
+  KeyRound,
+  Flame,
+  TrendingUp
 } from 'lucide-react'
 import { dbClient, formatBRL, formatGrams } from '../services/dbClient'
 
@@ -107,15 +109,16 @@ export default function DashboardPage({ onNavigate, refreshSignal }) {
           </div>
         </div>
 
-        <div className="tm-kpi-card clickable" onClick={() => onNavigate('jobs')}>
+        <div className="tm-kpi-card clickable" onClick={() => onNavigate('sales')}>
           <div className="tm-kpi-icon green">
-            <Printer size={20} />
+            <TrendingUp size={20} />
           </div>
           <div>
-            <span className="tm-kpi-label">Impressões &amp; Lucro</span>
+            <span className="tm-kpi-label">Vendas &amp; Lucro Total</span>
             <strong className="tm-kpi-value">{formatBRL(stats.totalProfit)}</strong>
             <span className="tm-kpi-sub">
-              {stats.completedJobsCount} concluída(s) • {stats.activeJobsCount} ativa(s)
+              {stats.completedJobsCount} 3D • {stats.completedLaserCount || 0} Laser • Fat.:{' '}
+              {formatBRL(stats.totalRevenue)}
             </span>
           </div>
         </div>
@@ -132,6 +135,11 @@ export default function DashboardPage({ onNavigate, refreshSignal }) {
             <Calculator size={22} />
             <strong>Calculadora 3D</strong>
             <span>Usa seu kW/h salvo e filamentos do estoque</span>
+          </button>
+          <button className="tm-tool-tile" onClick={() => onNavigate('laser')}>
+            <Flame size={22} />
+            <strong>Gravação a Laser</strong>
+            <span>Precificação por tempo × hora, margem e lucro</span>
           </button>
           <button className="tm-tool-tile" onClick={() => onNavigate('vectorizer')}>
             <Wand2 size={22} />

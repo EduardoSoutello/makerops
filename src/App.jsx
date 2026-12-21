@@ -19,13 +19,17 @@ import {
   LogOut,
   History,
   RefreshCw,
-  Sparkles
+  Sparkles,
+  Flame,
+  TrendingUp
 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import EnergyPage from './pages/EnergyPage'
 import FilamentsPage from './pages/FilamentsPage'
 import InventoryPage from './pages/InventoryPage'
 import PrintJobsPage from './pages/PrintJobsPage'
+import LaserEngravingPage from './pages/LaserEngravingPage'
+import SalesHistoryPage from './pages/SalesHistoryPage'
 import BambuPage from './pages/BambuPage'
 import StockHistoryPage from './pages/StockHistoryPage'
 import MobileAccessPage from './pages/MobileAccessPage'
@@ -48,6 +52,8 @@ const NAV_GROUPS = [
       { id: 'filaments', label: 'Filamentos (g)', icon: Disc3 },
       { id: 'inventory', label: 'Estoque Geral', icon: Package },
       { id: 'jobs', label: 'Impressões 3D', icon: Printer },
+      { id: 'laser', label: 'Gravação a Laser', icon: Flame },
+      { id: 'sales', label: 'Histórico de Vendas', icon: TrendingUp },
       { id: 'history', label: 'Histórico de Saídas', icon: History },
       { id: 'bambu', label: 'Bambu Studio & Lab', icon: Cpu }
     ]
@@ -605,6 +611,14 @@ export default function App() {
             onEditJob={handleEditJob}
             onChanged={reloadSharedDb}
           />
+        )}
+
+        {activeTab === 'laser' && (
+          <LaserEngravingPage onChanged={reloadSharedDb} onNavigate={navigateTab} />
+        )}
+
+        {activeTab === 'sales' && (
+          <SalesHistoryPage refreshSignal={refreshSignal} onNavigate={navigateTab} />
         )}
 
         {activeTab === 'history' && <StockHistoryPage refreshSignal={refreshSignal} />}

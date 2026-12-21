@@ -1139,3 +1139,140 @@ body,
     overflow-y: auto;
   }
 }
+
+/* ==================== GRAVAÇÃO A LASER & HISTÓRICO DE VENDAS ==================== */
+.tm-margin-pills {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.tm-margin-pills button {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--tm-border);
+  background: var(--tm-surface-2);
+  color: var(--tm-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tm-margin-pills button:hover,
+.tm-margin-pills button.active {
+  background: rgba(168, 85, 247, 0.22);
+  border-color: rgba(168, 85, 247, 0.55);
+  color: #fff;
+}
+
+.tm-laser-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--tm-border);
+}
+
+.tm-laser-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: #cbd5e1;
+}
+
+.tm-laser-row.total {
+  padding-top: 10px;
+  border-top: 1px solid var(--tm-border);
+  color: #fff;
+  font-size: 14.5px;
+}
+
+.tm-laser-highlights {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.tm-laser-highlight-card {
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--tm-border);
+  background: var(--tm-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tm-laser-highlight-card.sale {
+  border-color: rgba(168, 85, 247, 0.35);
+  background: rgba(168, 85, 247, 0.08);
+}
+
+.tm-laser-highlight-card.profit {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.tm-laser-highlight-card span {
+  font-size: 12px;
+  color: var(--tm-muted);
+}
+
+.tm-laser-highlight-card strong {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.tm-laser-highlight-card small {
+  font-size: 11.5px;
+  color: var(--tm-muted);
+}
+
+.tm-laser-mini-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--tm-border);
+}
+
+.tm-laser-mini-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tm-laser-mini-stats span {
+  font-size: 11.5px;
+  color: var(--tm-muted);
+}
+
+.tm-laser-mini-stats strong {
+  font-size: 14.5px;
+}
+
+.tm-status.status-em_andamento {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.tm-pill.laser {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.tm-pill.print3d {
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}

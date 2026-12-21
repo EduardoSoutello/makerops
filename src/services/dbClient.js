@@ -105,12 +105,19 @@ const EMPTY_DASHBOARD = {
     totalJobs: 0,
     activeJobsCount: 0,
     completedJobsCount: 0,
+    printRevenue: 0,
+    printProfit: 0,
+    totalLaserJobs: 0,
+    completedLaserCount: 0,
+    laserRevenue: 0,
+    laserProfit: 0,
     totalRevenue: 0,
     totalProfit: 0
   },
   lowFilaments: [],
   lowItems: [],
-  recentJobs: []
+  recentJobs: [],
+  recentLaserJobs: []
 }
 
 export const dbClient = {
@@ -196,7 +203,9 @@ export const dbClient = {
       filamentMovements: Array.isArray(snapshot?.filamentMovements) ? snapshot.filamentMovements : [],
       inventory: Array.isArray(snapshot?.inventory) ? snapshot.inventory : [],
       inventoryMovements: Array.isArray(snapshot?.inventoryMovements) ? snapshot.inventoryMovements : [],
-      jobs: Array.isArray(snapshot?.jobs) ? snapshot.jobs : []
+      jobs: Array.isArray(snapshot?.jobs) ? snapshot.jobs : [],
+      laserSettings: snapshot?.laserSettings || null,
+      laserJobs: Array.isArray(snapshot?.laserJobs) ? snapshot.laserJobs : []
     })
   },
 
@@ -225,18 +234,22 @@ export const dbClient = {
   async migrateLocalToCloud() {
     if (!isElectron) throw new Error('Migração disponível apenas no aplicativo Desktop.')
     if (!activeCloudUser) throw new Error('Faça login no Firebase antes de migrar.')
-    const [energy, filaments, inventory, jobs] = await Promise.all([
+    const [energy, filaments, inventory, jobs, laserSettings, laserJobs] = await Promise.all([
       window.tentakDB.getEnergy(),
       window.tentakDB.listFilaments(true),
       window.tentakDB.listInventory(),
-      window.tentakDB.listPrintJobs()
+      window.tentakDB.listPrintJobs(),
+      window.tentakDB.getLaserSettings(),
+      window.tentakDB.listLaserJobs()
     ])
     // bambu_settings nunca é incluído na migração
     return firestoreClient.migrateLocalSnapshot(getWorkspaceUid(), {
       energy,
       filaments: filaments || [],
       inventory: inventory || [],
-      jobs: jobs || []
+      jobs: jobs || [],
+      laserSettings: laserSettings || null,
+      laserJobs: laserJobs || []
     })
   },
 
@@ -391,6 +404,55 @@ export const dbClient = {
     if (useFirestore()) return firestoreClient.deletePrintJob(getWorkspaceUid(), id)
     if (isElectron) return window.tentakDB.deletePrintJob(id)
     return callLanRpc('deletePrintJob', [id], { deleted: true })
+  },
+
+  // Gravação a Laser
+  getLaserSettings: () => {
+    if (useFirestore()) return firestoreClient.getLaserSettings(getWorkspaceUid())
+    if (isElectron) return window.tentakDB.getLaserSettings()
+    return callLanRpc('getLaserSettings', [], {
+      id: 1,
+      machine_name: 'Gravadora a Laser',
+      default_hourly_rate: 30,
+      default_profit_margin: 100,
+      notes: ''
+    })
+  },
+
+  saveLaserSettings: (payload) => {
+    if (useFirestore()) return firestoreClient.saveLaserSettings(getWorkspaceUid(), payload)
+    if (isElectron) return window.tentakDB.saveLaserSettings(payload)
+    return callLanRpc('saveLaserSettings', [payload], payload)
+  },
+
+  listLaserJobs: () => {
+    if (useFirestore()) return firestoreClient.listLaserJobs(getWorkspaceUid())
+    if (isElectron) return window.tentakDB.listLaserJobs()
+    return callLanRpc('listLaserJobs', [], [])
+  },
+
+  createLaserJob: (data) => {
+    if (useFirestore()) return firestoreClient.createLaserJob(getWorkspaceUid(), data)
+    if (isElectron) return window.tentakDB.createLaserJob(data)
+    return callLanRpc('createLaserJob', [data], data)
+  },
+
+  updateLaserJob: (id, data) => {
+    if (useFirestore()) return firestoreClient.updateLaserJob(getWorkspaceUid(), id, data)
+    if (isElectron) return window.tentakDB.updateLaserJob(id, data)
+    return callLanRpc('updateLaserJob', [id, data], null)
+  },
+
+  updateLaserJobStatus: (id, status) => {
+    if (useFirestore()) return firestoreClient.updateLaserJobStatus(getWorkspaceUid(), id, status)
+    if (isElectron) return window.tentakDB.updateLaserJobStatus(id, status)
+    return callLanRpc('updateLaserJobStatus', [id, status], null)
+  },
+
+  deleteLaserJob: (id) => {
+    if (useFirestore()) return firestoreClient.deleteLaserJob(getWorkspaceUid(), id)
+    if (isElectron) return window.tentakDB.deleteLaserJob(id)
+    return callLanRpc('deleteLaserJob', [id], { deleted: true })
   },
 
   // Bambu Studio & Impressora LAN — local + backup criptografado (AES-256-GCM) no Firebase

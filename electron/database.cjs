@@ -231,6 +231,38 @@ class TentakDatabase {
         updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
         FOREIGN KEY (filament_id) REFERENCES filaments(id) ON DELETE SET NULL
       );
+
+      CREATE TABLE IF NOT EXISTS laser_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        machine_name TEXT DEFAULT 'Gravadora a Laser',
+        default_hourly_rate REAL NOT NULL DEFAULT 30,
+        default_profit_margin REAL NOT NULL DEFAULT 100,
+        notes TEXT DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );
+
+      CREATE TABLE IF NOT EXISTS laser_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        client_name TEXT DEFAULT '',
+        material TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'concluido',
+        quantity INTEGER NOT NULL DEFAULT 1,
+        engraving_hours REAL NOT NULL DEFAULT 0,
+        engraving_minutes REAL NOT NULL DEFAULT 0,
+        total_time_minutes REAL NOT NULL DEFAULT 0,
+        hourly_rate REAL NOT NULL DEFAULT 30,
+        engraving_cost REAL NOT NULL DEFAULT 0,
+        material_cost REAL NOT NULL DEFAULT 0,
+        extra_costs REAL NOT NULL DEFAULT 0,
+        total_cost REAL NOT NULL DEFAULT 0,
+        profit_margin REAL NOT NULL DEFAULT 100,
+        sale_price REAL NOT NULL DEFAULT 0,
+        net_profit REAL NOT NULL DEFAULT 0,
+        notes TEXT DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );
     `)
   }
 
@@ -248,6 +280,13 @@ class TentakDatabase {
       this._run(
         `INSERT INTO bambu_settings (id, studio_exe_path, watch_folder, watch_enabled, printer_name)
          VALUES (1, 'C:\\Program Files\\Bambu Studio\\bambu-studio.exe', '', 0, 'Bambu Lab')`
+      )
+    }
+    const laser = this._get('SELECT id FROM laser_settings WHERE id = 1')
+    if (!laser) {
+      this._run(
+        `INSERT INTO laser_settings (id, machine_name, default_hourly_rate, default_profit_margin, notes)
+         VALUES (1, 'Gravadora a Laser', 30, 100, 'Custo/hora padrão inicial — ajuste conforme sua máquina')`
       )
     }
   }
@@ -1046,12 +1085,173 @@ class TentakDatabase {
     return this.listAmsSlotLinks()
   }
 
+  // ==================== GRAVAÇÃO A LASER ====================
+  getLaserSettings() {
+    return this._get('SELECT * FROM laser_settings WHERE id = 1')
+  }
+
+  saveLaserSettings(payload = {}) {
+    const current = this.getLaserSettings() || {}
+    const machineName = String(payload.machine_name ?? current.machine_name ?? 'Gravadora a Laser').trim() || 'Gravadora a Laser'
+    const hourlyRate = Math.max(0, Number(payload.default_hourly_rate ?? current.default_hourly_rate ?? 30) || 0)
+    const profitMargin = Math.max(0, Number(payload.default_profit_margin ?? current.default_profit_margin ?? 100) || 0)
+    const notes = String(payload.notes ?? current.notes ?? '').trim()
+
+    this._run(
+      `UPDATE laser_settings
+       SET machine_name = ?,
+           default_hourly_rate = ?,
+           default_profit_margin = ?,
+           notes = ?,
+           updated_at = datetime('now', 'localtime')
+       WHERE id = 1`,
+      [machineName, Number(hourlyRate.toFixed(2)), Number(profitMargin.toFixed(2)), notes]
+    )
+    this.persist()
+    return this.getLaserSettings()
+  }
+
+  _normalizeLaserPayload(data = {}, fallback = {}) {
+    const qty = Math.max(1, Math.round(Number(data.quantity ?? fallback.quantity ?? 1) || 1))
+    const hours = Math.max(0, Number(data.engraving_hours ?? fallback.engraving_hours ?? 0) || 0)
+    const minutes = Math.max(0, Number(data.engraving_minutes ?? fallback.engraving_minutes ?? 0) || 0)
+    const totalTimeMinutes =
+      data.total_time_minutes !== undefined && data.total_time_minutes !== null && data.total_time_minutes !== ''
+        ? Math.max(0, Number(data.total_time_minutes) || 0)
+        : Number((hours * 60 + minutes).toFixed(2))
+    const hourlyRate = Math.max(0, Number(data.hourly_rate ?? fallback.hourly_rate ?? 30) || 0)
+    const materialCost = Math.max(0, Number(data.material_cost ?? fallback.material_cost ?? 0) || 0)
+    const extraCosts = Math.max(0, Number(data.extra_costs ?? fallback.extra_costs ?? 0) || 0)
+    const profitMargin = Math.max(0, Number(data.profit_margin ?? fallback.profit_margin ?? 100) || 0)
+
+    const unitEngravingCost = (totalTimeMinutes / 60) * hourlyRate
+    const engravingCost = Number((unitEngravingCost * qty).toFixed(2))
+    const totalCost = Number(((unitEngravingCost + materialCost + extraCosts) * qty).toFixed(2))
+    const suggestedSalePrice = Number((totalCost * (1 + profitMargin / 100)).toFixed(2))
+    const hasCustomSale =
+      data.sale_price !== undefined && data.sale_price !== null && data.sale_price !== ''
+    const salePrice = hasCustomSale
+      ? Number(Math.max(0, Number(data.sale_price) || 0).toFixed(2))
+      : suggestedSalePrice
+    const netProfit = Number((salePrice - totalCost).toFixed(2))
+
+    return {
+      title: String(data.title ?? fallback.title ?? 'Gravação a Laser').trim() || 'Gravação a Laser',
+      client_name: String(data.client_name ?? fallback.client_name ?? '').trim(),
+      material: String(data.material ?? fallback.material ?? '').trim(),
+      status: String(data.status ?? fallback.status ?? 'concluido').trim() || 'concluido',
+      quantity: qty,
+      engraving_hours: hours,
+      engraving_minutes: minutes,
+      total_time_minutes: totalTimeMinutes,
+      hourly_rate: Number(hourlyRate.toFixed(2)),
+      engraving_cost: engravingCost,
+      material_cost: Number(materialCost.toFixed(2)),
+      extra_costs: Number(extraCosts.toFixed(2)),
+      total_cost: totalCost,
+      profit_margin: Number(profitMargin.toFixed(2)),
+      sale_price: salePrice,
+      net_profit: netProfit,
+      notes: String(data.notes ?? fallback.notes ?? '').trim()
+    }
+  }
+
+  listLaserJobs() {
+    return this._all('SELECT * FROM laser_jobs ORDER BY id DESC')
+  }
+
+  createLaserJob(data = {}) {
+    const n = this._normalizeLaserPayload(data)
+    const id = this._run(
+      `INSERT INTO laser_jobs (
+        title, client_name, material, status, quantity,
+        engraving_hours, engraving_minutes, total_time_minutes,
+        hourly_rate, engraving_cost, material_cost, extra_costs,
+        total_cost, profit_margin, sale_price, net_profit, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        n.title,
+        n.client_name,
+        n.material,
+        n.status,
+        n.quantity,
+        n.engraving_hours,
+        n.engraving_minutes,
+        n.total_time_minutes,
+        n.hourly_rate,
+        n.engraving_cost,
+        n.material_cost,
+        n.extra_costs,
+        n.total_cost,
+        n.profit_margin,
+        n.sale_price,
+        n.net_profit,
+        n.notes
+      ]
+    )
+    this.persist()
+    return this._get('SELECT * FROM laser_jobs WHERE id = ?', [id])
+  }
+
+  updateLaserJob(id, data = {}) {
+    const existing = this._get('SELECT * FROM laser_jobs WHERE id = ?', [Number(id)])
+    if (!existing) throw new Error('Gravação a laser não encontrada.')
+    const n = this._normalizeLaserPayload(data, existing)
+    this._run(
+      `UPDATE laser_jobs
+       SET title = ?, client_name = ?, material = ?, status = ?, quantity = ?,
+           engraving_hours = ?, engraving_minutes = ?, total_time_minutes = ?,
+           hourly_rate = ?, engraving_cost = ?, material_cost = ?, extra_costs = ?,
+           total_cost = ?, profit_margin = ?, sale_price = ?, net_profit = ?, notes = ?,
+           updated_at = datetime('now', 'localtime')
+       WHERE id = ?`,
+      [
+        n.title,
+        n.client_name,
+        n.material,
+        n.status,
+        n.quantity,
+        n.engraving_hours,
+        n.engraving_minutes,
+        n.total_time_minutes,
+        n.hourly_rate,
+        n.engraving_cost,
+        n.material_cost,
+        n.extra_costs,
+        n.total_cost,
+        n.profit_margin,
+        n.sale_price,
+        n.net_profit,
+        n.notes,
+        Number(id)
+      ]
+    )
+    this.persist()
+    return this._get('SELECT * FROM laser_jobs WHERE id = ?', [Number(id)])
+  }
+
+  updateLaserJobStatus(id, status) {
+    this._run(
+      `UPDATE laser_jobs SET status = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`,
+      [String(status || 'concluido'), Number(id)]
+    )
+    this.persist()
+    return this._get('SELECT * FROM laser_jobs WHERE id = ?', [Number(id)])
+  }
+
+  deleteLaserJob(id) {
+    this._run('DELETE FROM laser_jobs WHERE id = ?', [Number(id)])
+    this.persist()
+    return { deleted: true }
+  }
+
   // ==================== DASHBOARD ====================
   getDashboardSummary() {
     const energy = this.getEnergySettings()
     const filaments = this.listFilaments(false)
     const items = this.listInventoryItems()
     const jobs = this.listPrintJobs()
+    const laserJobs = this.listLaserJobs()
 
     const totalFilamentGrams = filaments.reduce(
       (acc, f) => acc + (Number(f.remaining_weight_g) || 0),
@@ -1072,8 +1272,15 @@ class TentakDatabase {
 
     const completedJobs = jobs.filter((j) => j.status === 'concluido')
     const activeJobs = jobs.filter((j) => j.status === 'fila' || j.status === 'imprimindo')
-    const totalRevenue = completedJobs.reduce((acc, j) => acc + (Number(j.sale_price) || 0), 0)
-    const totalProfit = completedJobs.reduce((acc, j) => acc + (Number(j.net_profit) || 0), 0)
+    const printRevenue = completedJobs.reduce((acc, j) => acc + (Number(j.sale_price) || 0), 0)
+    const printProfit = completedJobs.reduce((acc, j) => acc + (Number(j.net_profit) || 0), 0)
+
+    const completedLaserJobs = laserJobs.filter((j) => j.status === 'concluido')
+    const laserRevenue = completedLaserJobs.reduce((acc, j) => acc + (Number(j.sale_price) || 0), 0)
+    const laserProfit = completedLaserJobs.reduce((acc, j) => acc + (Number(j.net_profit) || 0), 0)
+
+    const totalRevenue = printRevenue + laserRevenue
+    const totalProfit = printProfit + laserProfit
 
     return {
       dbPath: this.dbPath,
@@ -1089,12 +1296,19 @@ class TentakDatabase {
         totalJobs: jobs.length,
         activeJobsCount: activeJobs.length,
         completedJobsCount: completedJobs.length,
+        printRevenue: Number(printRevenue.toFixed(2)),
+        printProfit: Number(printProfit.toFixed(2)),
+        totalLaserJobs: laserJobs.length,
+        completedLaserCount: completedLaserJobs.length,
+        laserRevenue: Number(laserRevenue.toFixed(2)),
+        laserProfit: Number(laserProfit.toFixed(2)),
         totalRevenue: Number(totalRevenue.toFixed(2)),
         totalProfit: Number(totalProfit.toFixed(2))
       },
       lowFilaments,
       lowItems,
-      recentJobs: jobs.slice(0, 6)
+      recentJobs: jobs.slice(0, 6),
+      recentLaserJobs: laserJobs.slice(0, 6)
     }
   }
 }

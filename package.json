@@ -1,7 +1,7 @@
 {
   "name": "makerops",
   "productName": "MakerOps",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Aplicativo desktop local com SQLite para gestão de estoque, filamentos, cálculo de kW/h, precificação e Laboratório 3D da Tentak.",
   "author": "Eduardo Soutello",
   "main": "electron/main.cjs",
